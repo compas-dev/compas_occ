@@ -206,7 +206,7 @@ wheels = [
 [[package]]
 name = "compas"
 version = "3.0.0"
-source = { git = "https://github.com/compas-dev/compas.git?rev=3c1a2e8e0e5c4c14292ecf4bb38c82e5b977273e#3c1a2e8e0e5c4c14292ecf4bb38c82e5b977273e" }
+source = { git = "https://github.com/compas-dev/compas.git?rev=47a9a2eddd4848f8ea20576817d75de63aa717bd#47a9a2eddd4848f8ea20576817d75de63aa717bd" }
 dependencies = [
     { name = "mapbox-earcut" },
     { name = "networkx" },
@@ -272,7 +272,7 @@ viz = [
 requires-dist = [
     { name = "build", marker = "extra == 'dev'" },
     { name = "bump-my-version", marker = "extra == 'dev'" },
-    { name = "compas", git = "https://github.com/compas-dev/compas.git?rev=3c1a2e8e0e5c4c14292ecf4bb38c82e5b977273e" },
+    { name = "compas", git = "https://github.com/compas-dev/compas.git?rev=47a9a2eddd4848f8ea20576817d75de63aa717bd" },
     { name = "compas-invocations2", marker = "extra == 'dev'" },
     { name = "compas-viewer", marker = "extra == 'viz'", git = "https://github.com/compas-dev/compas_viewer.git?rev=cf5a5195bda840a511319d6b7201978af68c15e3" },
     { name = "invoke", marker = "extra == 'dev'", specifier = ">=0.14" },

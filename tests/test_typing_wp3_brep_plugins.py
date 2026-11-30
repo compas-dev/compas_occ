@@ -22,7 +22,7 @@ def test_registered_brep_plugin_signatures_match_core_contracts():
         if callable(function) and hasattr(function, "__plugin_spec__") and function.__plugin_spec__.extension_point.category != "brep-interchange"
     }
 
-    assert len(registered) == 63
+    assert len(registered) == 61
     for name, function in registered.items():
         assert inspect.signature(function) == inspect.signature(getattr(core_brep, name)), name
 

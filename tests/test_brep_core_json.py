@@ -1,17 +1,25 @@
 import json
-from contextlib import nullcontext
-from math import pi
 
 import pytest
 from OCC.Core.BRep import BRep_Builder
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCone
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeSphere
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeTorus
 from OCC.Core.TopoDS import TopoDS_Shape
 from OCC.Core.TopoDS import TopoDS_Wire
+from OCC.Core.gp import gp_Ax2
+from OCC.Core.gp import gp_Dir
+from OCC.Core.gp import gp_Pnt
 
 import compas
 from compas.geometry import Box
 from compas.geometry import Brep
+from compas.geometry import ConicalSurface
+from compas.geometry import CylindricalSurface
 from compas.geometry import Point
-from compas.geometry import Sphere
+from compas.geometry import SphericalSurface
+from compas.geometry import ToroidalSurface
 from compas.geometry import brep_json_context
 from compas.geometry.brep.errors import BrepInvalidError
 from compas_occ.brep import OCCBrep
@@ -35,10 +43,10 @@ def _assert_box(original, restored):
 def test_brep_json_file_uses_shared_occ_data_by_default(tmp_path, box_brep):
     path = tmp_path / "box.json"
     box_brep.to_json(path)
-    assert box_brep.__data__["schema"] == "compas.brep"
 
     envelope = json.loads(path.read_text())
     assert envelope["dtype"] == "compas.geometry/Brep"
+    assert envelope["data"] == box_brep.__data__
     assert envelope["data"]["schema"] == "compas.brep.interchange"
     assert envelope["data"]["version"] == 1
     assert envelope["data"]["units"] == "mm"
@@ -81,38 +89,56 @@ def test_document_units_supply_default_occ_codec_without_mutating_the_brep(box_b
     assert restored.units == "mm"
 
 
-@pytest.mark.parametrize("units", [None, "cm"])
-def test_unknown_or_unsupported_units_use_readable_occ_archive(tmp_path, box_brep, units):
-    archive = tmp_path / "occ-v1.json"
-    box_brep.units = units
-    box_brep.to_json(archive)
-    envelope = json.loads(archive.read_text())
-    assert envelope["data"]["schema"] == "compas.brep"
-    assert envelope["data"]["version"] == 1
-    assert envelope["data"]["native"]["backend"] == "occ"
-    assert envelope["data"]["units"] == units
-
-    with brep_json_context(backend="occ", units="mm"):
-        restored = Brep.from_json(archive)
-    _assert_box(box_brep, restored)
-    assert restored.units == units
+def test_unknown_units_require_a_declaration(box_brep):
+    box_brep.units = None
+    with pytest.raises(ValueError, match="Declare model units"):
+        box_brep.to_jsonstring()
 
 
-@pytest.mark.parametrize("object_units, document_units", [("mm", None), (None, "mm")])
-def test_unsupported_occ_geometry_uses_readable_native_archive(object_units, document_units):
-    sphere = Brep(native_brep=OCCBrep.from_sphere(Sphere(2)).native_brep, units=object_units)
-    with brep_json_context(units=document_units) if document_units else nullcontext():
-        dumped = sphere.to_jsonstring()
-    assert sphere.units == object_units
-    envelope = json.loads(dumped)
-    assert envelope["data"]["schema"] == "compas.brep"
-    assert envelope["data"]["units"] == "mm"
-    assert envelope["data"]["native"]["backend"] == "occ"
+def test_unsupported_units_fail_shared_writing(box_brep):
+    box_brep.units = "cm"
+    with pytest.raises(NotImplementedError, match="millimetres"):
+        box_brep.to_jsonstring()
 
-    restored = Brep.from_jsonstring(dumped)
-    assert restored.is_valid
+
+@pytest.mark.parametrize(
+    "factory,args,kind,surface_type,faces,edges",
+    [
+        (BRepPrimAPI_MakeSphere, (2,), "sphere", SphericalSurface, 1, 1),
+        (BRepPrimAPI_MakeCylinder, (2, 3), "cylinder", CylindricalSurface, 3, 3),
+        (BRepPrimAPI_MakeCone, (2, 0, 3), "cone", ConicalSurface, 2, 2),
+        (BRepPrimAPI_MakeTorus, (4, 1), "torus", ToroidalSurface, 1, 2),
+    ],
+)
+def test_analytic_occ_solids_round_trip_standard_json(tmp_path, factory, args, kind, surface_type, faces, edges):
+    axes = gp_Ax2(gp_Pnt(1, -2, 0.5), gp_Dir(0.64, -0.48, 0.6), gp_Dir(0.6, 0.8, 0))
+    original = Brep(native_brep=factory(axes, *args).Solid(), name=kind, units="mm")
+    path = tmp_path / f"{kind}.json"
+    original.to_json(path)
+    envelope = json.loads(path.read_text())
+    assert envelope["data"] == original.__data__
+    part = envelope["data"]["components"][0]
+    assert len(part["faces"]) == faces
+    assert len(part["edges"]) == edges
+    (analytic,) = [face["surface"]["data"] for face in part["faces"] if face["surface"]["type"] == kind]
+    surface = surface_type.__from_data__(analytic)
+    assert surface.frame.point == Point(1, -2, 0.5)
+
+    with brep_json_context(backend="occ"):
+        restored = Brep.from_json(path)
+    assert restored.is_valid and restored.is_solid
+    assert restored.volume == pytest.approx(original.volume)
+    assert restored.area == pytest.approx(original.area)
+    assert restored.guid == original.guid
+    assert restored.name == original.name
     assert restored.units == "mm"
-    assert restored.volume == pytest.approx(32 * pi / 3)
+
+
+def test_core_reader_rejects_pre_interchange_occ_payload(box_brep):
+    legacy = OCCBrep.from_native(box_brep.native_brep).to_data(include_native=True, units="mm")
+    payload = json.dumps({"dtype": "compas.geometry/Brep", "data": legacy}, cls=compas.data.DataEncoder)
+    with brep_json_context(backend="occ"), pytest.raises(ValueError, match="schema|fields"):
+        Brep.from_jsonstring(payload)
 
 
 def test_invalid_occ_shape_fails_default_shared_dump():
@@ -122,20 +148,9 @@ def test_invalid_occ_shape_fails_default_shared_dump():
 
 
 @pytest.mark.parametrize("units", ["mm", "cm"])
-def test_invalid_occ_wire_fails_before_default_shared_dump_falls_back(units):
+def test_invalid_occ_wire_fails_shared_writing(units):
     wire = TopoDS_Wire()
     BRep_Builder().MakeWire(wire)
     invalid = Brep(native_brep=wire, units=units)
     with pytest.raises(BrepInvalidError, match="invalid"):
         invalid.to_jsonstring()
-
-
-def test_portable_context_preserves_the_older_occ_faces_reader(box_brep):
-    # Faces contain COMPAS geometry objects when decoded by the COMPAS reader.
-    old_data = {"faces": box_brep.__data__["topology"]["components"][0]["faces"]}
-    with brep_json_context(backend="occ", units="mm"):
-        old = OCCBrep.from_data(compas.json_loads(compas.json_dumps(old_data)), prefer_native=False, heal=True)
-
-    assert old.is_valid
-    assert old.is_solid
-    assert old.volume == pytest.approx(6)

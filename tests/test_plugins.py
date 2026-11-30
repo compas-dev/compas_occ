@@ -29,7 +29,7 @@ def test_entry_point_exposes_factory_plugins():
     manager = PluginManager(entry_points_provider=lambda *, group: entry_points)
     occ_modules = {name for name in sys.modules if name == "OCC" or name.startswith("OCC.")}
 
-    assert manager.load_plugins() == 133
+    assert manager.load_plugins() == 131
     assert {name for name in sys.modules if name == "OCC" or name.startswith("OCC.")} == occ_modules
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-factories", "from_box") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-operations", "from_boolean_union") in manager.registry
@@ -48,6 +48,7 @@ def test_entry_point_exposes_factory_plugins():
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "occ.read") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "occ.write") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "writer_backend") in manager.registry
+    assert not any(extension.category == "brep-serialization" for extension in manager.registry)
     assert ExtensionPoint("https://plugins.compas.dev/", "intersections", "intersection_surface_brep") in manager.registry
 
 
@@ -71,8 +72,10 @@ def test_brep_plugins_use_stable_wrapper():
     from compas.geometry import Box
     from compas.geometry import Brep
     from compas.geometry import Tessellation
+    from compas.geometry import brep_json_context
 
     brep = Brep.from_box(Box(1))
+    brep.units = "mm"
 
     assert type(brep) is Brep
     assert brep.is_valid
@@ -91,7 +94,8 @@ def test_brep_plugins_use_stable_wrapper():
     assert not hasattr(brep, "polygonize")
     assert not hasattr(brep, "to_polygonal_surface")
 
-    restored = Brep.from_jsonstring(brep.to_jsonstring())
+    with brep_json_context(backend="occ"):
+        restored = Brep.from_jsonstring(brep.to_jsonstring())
     assert type(restored) is Brep
     assert restored.is_valid
     assert restored.volume == pytest.approx(brep.volume)

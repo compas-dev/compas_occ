@@ -1,12 +1,14 @@
 """Translate shared COMPAS BRep JSON directly to and from native OCC topology."""
 
 from itertools import groupby
+from math import atan2
+from math import cos
 from math import dist
+from math import hypot
+from math import pi
+from math import sin
 from typing import TYPE_CHECKING
-from typing import Literal
-from typing import Union
 from typing import cast
-from typing import overload
 
 from OCC.Core import Bnd
 from OCC.Core import BndLib
@@ -27,15 +29,28 @@ from OCC.Core import TopoDS
 from OCC.Core import TopTools
 from OCC.Core import gp
 
+from compas.geometry import Arc
+from compas.geometry import Circle
+from compas.geometry import ConicalSurface
+from compas.geometry import CylindricalSurface
+from compas.geometry import Frame
+from compas.geometry import Line
+from compas.geometry import PlanarSurface
+from compas.geometry import SphericalSurface
+from compas.geometry import ToroidalSurface
 from compas.geometry.brep.errors import BrepInvalidError
 from compas_occ.conversions.arrays import array1_from_floats1
 from compas_occ.conversions.arrays import array1_from_integers1
 from compas_occ.conversions.arrays import array2_from_floats2
+from compas_occ.conversions.geometry import frame_to_occ_ax2
+from compas_occ.conversions.geometry import frame_to_occ_ax3
 
 if TYPE_CHECKING:
     from compas.geometry import BrepInterchangeData
 
 _TOLERANCE = 1e-7
+_PERIOD = 2 * pi
+_IDENTITY_UV = ((1.0, 0.0), (1.0, 0.0))
 
 
 def _coordinates(native):
@@ -80,18 +95,65 @@ def _split_knots(full_knots):
     return array1_from_floats1([knot for knot, _ in groups]), array1_from_integers1([count for _, count in groups])
 
 
+def _parametric_knots(count, knot, multiplicity):
+    indices = range(1, count + 1)
+    return [knot(index) for index in indices], [multiplicity(index) for index in indices]
+
+
+def _frame(axes, *, flip_y=False, offset=0.0):
+    xaxis = _coordinates(axes.XDirection())
+    yaxis = _coordinates(axes.YDirection())
+    if flip_y:
+        yaxis = [-value for value in yaxis]
+    point = axes.Location().Translated(gp.gp_Vec(axes.Direction()).Multiplied(offset))
+    return Frame(_coordinates(point), xaxis, yaxis)
+
+
+def _uv_point(point, chart):
+    return [scale * coordinate + shift for coordinate, (scale, shift) in zip(point, chart)]
+
+
+def _uv_reflected(chart):
+    return chart[0][0] * chart[1][0] < 0
+
+
+def _inverse_chart(chart):
+    return tuple((1 / scale, -shift / scale) for scale, shift in chart)
+
+
 def _surface_record(adaptor):
     kind = adaptor.GetType()
     if kind == GeomAbs.GeomAbs_Plane:
-        axes = adaptor.Plane().Position()
-        return {
-            "type": "plane",
-            "origin": _coordinates(axes.Location()),
-            "xaxis": _coordinates(axes.XDirection()),
-            "yaxis": _coordinates(axes.YDirection()),
-        }
+        plane = PlanarSurface(1, 1, frame=_frame(adaptor.Plane().Position()))
+        return {"type": "plane", "data": plane.__data__}, _IDENTITY_UV
+    if kind == GeomAbs.GeomAbs_Sphere:
+        native = adaptor.Sphere()
+        sphere = SphericalSurface(native.Radius(), frame=_frame(native.Position()))
+        axis_sign = 1 if native.Position().Direct() else -1
+        return {"type": "sphere", "data": sphere.__data__}, ((1 / _PERIOD, 0.0), (-axis_sign / pi, 0.5))
+    if kind == GeomAbs.GeomAbs_Cylinder:
+        native = adaptor.Cylinder()
+        cylinder = CylindricalSurface(native.Radius(), frame=_frame(native.Position()))
+        axis_sign = 1 if native.Position().Direct() else -1
+        return {"type": "cylinder", "data": cylinder.__data__}, ((1 / _PERIOD, 0.0), (axis_sign, 0.0))
+    if kind == GeomAbs.GeomAbs_Cone:
+        native = adaptor.Cone()
+        angle = native.SemiAngle()
+        base = adaptor.FirstVParameter() if angle < 0 else adaptor.LastVParameter()
+        radius = native.RefRadius() + base * sin(angle)
+        slant = abs(radius / sin(angle))
+        v_scale = (1 if angle < 0 else -1) / slant
+        flip_y = (angle > 0) == native.Position().Direct()
+        frame = _frame(native.Position(), flip_y=flip_y, offset=base * cos(angle))
+        cone = ConicalSurface(radius, slant * cos(angle), frame=frame)
+        return {"type": "cone", "data": cone.__data__}, (((-1 if flip_y else 1) / _PERIOD, 0.0), (v_scale, -base * v_scale))
+    if kind == GeomAbs.GeomAbs_Torus:
+        native = adaptor.Torus()
+        torus = ToroidalSurface(native.MajorRadius(), native.MinorRadius(), frame=_frame(native.Position()))
+        axis_sign = 1 if native.Position().Direct() else -1
+        return {"type": "torus", "data": torus.__data__}, ((1 / _PERIOD, 0.0), (axis_sign / _PERIOD, 0.0))
     if kind != GeomAbs.GeomAbs_BSplineSurface:
-        raise NotImplementedError("OCC BRep interchange supports planar and B-spline surfaces.")
+        raise NotImplementedError("The OCC support surface has no exact COMPAS interchange representation.")
 
     surface = adaptor.BSpline()
     periodic = [surface.IsUPeriodic(), surface.IsVPeriodic()]
@@ -104,29 +166,70 @@ def _surface_record(adaptor):
         surface.SetVNotPeriodic()
     u_indices = range(1, surface.NbUPoles() + 1)
     v_indices = range(1, surface.NbVPoles() + 1)
+    knots_u, mults_u = _parametric_knots(surface.NbUKnots(), surface.UKnot, surface.UMultiplicity)
+    knots_v, mults_v = _parametric_knots(surface.NbVKnots(), surface.VKnot, surface.VMultiplicity)
     return {
         "type": "nurbs",
-        "degrees": [surface.UDegree(), surface.VDegree()],
-        "knots": [
-            _full_knots(surface.NbUKnots(), surface.UKnot, surface.UMultiplicity),
-            _full_knots(surface.NbVKnots(), surface.VKnot, surface.VMultiplicity),
-        ],
-        "points": [[_coordinates(surface.Pole(u, v)) for u in u_indices] for v in v_indices],
-        "weights": [[surface.Weight(u, v) for u in u_indices] for v in v_indices],
-        "periodic": periodic,
-    }
+        "data": {
+            "degree_u": surface.UDegree(),
+            "degree_v": surface.VDegree(),
+            "knots_u": knots_u,
+            "knots_v": knots_v,
+            "mults_u": mults_u,
+            "mults_v": mults_v,
+            "control_points": [[_coordinates(surface.Pole(u, v)) for u in u_indices] for v in v_indices],
+            "weights": [[surface.Weight(u, v) for u in u_indices] for v in v_indices],
+            "is_periodic_u": periodic[0],
+            "is_periodic_v": periodic[1],
+        },
+    }, _IDENTITY_UV
 
 
-def _curve_record(adaptor, reversed_trim=False):
+def _circle_record(adaptor, reversed_curve, chart):
+    native = adaptor.Circle()
+    start, end = adaptor.FirstParameter(), adaptor.LastParameter()
+    angle = end if reversed_curve else start
+    xaxis = _coordinates(native.XAxis().Direction())
+    yaxis = _coordinates(native.YAxis().Direction())
+    tangent = [-x * sin(angle) + y * cos(angle) for x, y in zip(xaxis, yaxis)]
+    radial = [x * cos(angle) + y * sin(angle) for x, y in zip(xaxis, yaxis)]
+    if reversed_curve:
+        tangent = [-value for value in tangent]
+    center = _coordinates(native.Location())
+    if len(center) == 2:
+        # Circular pcurves require a uniform scaling to remain circular.
+        scales = [scale for scale, _ in chart]
+        if abs(abs(scales[0]) - abs(scales[1])) > _TOLERANCE:
+            raise NotImplementedError("A circular pcurve cannot be converted to a nonuniform UV chart.")
+        center = [*_uv_point(center, chart), 0.0]
+        radial = [*(value * scale for value, scale in zip(radial, scales)), 0.0]
+        tangent = [*(value * scale for value, scale in zip(tangent, scales)), 0.0]
+        radius = native.Radius() * abs(scales[0])
+    else:
+        radius = native.Radius()
+    frame = Frame(center, radial, tangent)
+    sweep = end - start
+    if abs(sweep - _PERIOD) < _TOLERANCE:
+        return {"type": "circle", "data": Circle(radius, frame=frame).__data__}, [0.0, _PERIOD]
+    return {"type": "arc", "data": Arc(radius, 0.0, sweep, frame=frame).__data__}, [0.0, sweep]
+
+
+def _curve_record(adaptor, *, chart=None, reversed_trim=False):
     start, end = adaptor.FirstParameter(), adaptor.LastParameter()
     kind = adaptor.GetType()
     if kind == GeomAbs.GeomAbs_Line:
         points = [_coordinates(adaptor.Value(parameter)) for parameter in (start, end)]
         if reversed_trim:
             points.reverse()
-        return {"type": "line", "points": points}, [0.0, dist(*points)]
+        if chart is not None:
+            points = [_uv_point(point, chart) for point in points]
+            return {"type": "line", "points": points}, [0.0, dist(*points)]
+        first, last = points
+        return {"type": "line", "data": Line(first, last).__data__}, [0.0, dist(first, last)]
+    if kind == GeomAbs.GeomAbs_Circle:
+        return _circle_record(adaptor, reversed_trim, chart)
     if kind != GeomAbs.GeomAbs_BSplineCurve:
-        raise NotImplementedError("OCC BRep interchange supports linear and B-spline curves.")
+        raise NotImplementedError("The OCC boundary curve has no exact COMPAS interchange representation.")
 
     curve = adaptor.BSpline()
     if curve.IsPeriodic():
@@ -139,12 +242,25 @@ def _curve_record(adaptor, reversed_trim=False):
         knots = [curve.ReversedParameter(knot) for knot in reversed(knots)]
         points.reverse()
         weights.reverse()
+    if chart is not None:
+        return {
+            "type": "nurbs",
+            "degree": curve.Degree(),
+            "points": [_uv_point(point, chart) for point in points],
+            "weights": weights,
+            "knots": knots,
+        }, [start, end]
+    distinct = [(knot, sum(1 for _ in group)) for knot, group in groupby(knots)]
     return {
         "type": "nurbs",
-        "degree": curve.Degree(),
-        "knots": knots,
-        "points": points,
-        "weights": weights,
+        "data": {
+            "degree": curve.Degree(),
+            "points": points,
+            "weights": weights,
+            "knots": [knot for knot, _ in distinct],
+            "multiplicities": [mult for _, mult in distinct],
+            "is_periodic": False,
+        },
     }, [start, end]
 
 
@@ -154,8 +270,8 @@ def _edge_record(edge, vertex_index, vertices):
     curve, domain = _curve_record(BRepAdaptor.BRepAdaptor_Curve(edge))
     if curve["type"] == "line":
         # Lines use a canonical length interval measured between topological vertices.
-        curve["points"] = [list(vertices[start]), list(vertices[end])]
-        domain = [0.0, dist(*curve["points"])]
+        curve["data"] = Line(vertices[start], vertices[end]).__data__
+        domain = [0.0, dist(vertices[start], vertices[end])]
     return {"vertices": [start, end], "curve": curve, "domain": domain}
 
 
@@ -166,14 +282,15 @@ def _pole_index(edge, vertex_index):
     return vertex_index.FindIndex(first) - 1
 
 
-def _uv_bounds(box):
+def _uv_bounds(box, chart):
     u_min, v_min, u_max, v_max = box.Get()
-    return [[u_min, u_max], [v_min, v_max]]
+    return [sorted((lo * scale + shift, hi * scale + shift)) for (lo, hi), (scale, shift) in zip(((u_min, u_max), (v_min, v_max)), chart)]
 
 
-def _face_record(shape, vertex_index, edge_index, edge_ids, edges):
+def _face_record(shape, vertex_index, edge_index, edge_ids):
     face = TopoDS.topods.Face(shape.Oriented(TopAbs.TopAbs_FORWARD))
-    surface = _surface_record(BRepAdaptor.BRepAdaptor_Surface(face))
+    surface, chart = _surface_record(BRepAdaptor.BRepAdaptor_Surface(face))
+    reflected = _uv_reflected(chart)
     outer = BRepTools.breptools.OuterWire(face)
     uv_box = Bnd.Bnd_Box2d()
     loops = []
@@ -185,23 +302,21 @@ def _face_record(shape, vertex_index, edge_index, edge_ids, edges):
             edge = explorer.Current()
             adaptor = BRepAdaptor.BRepAdaptor_Curve2d(edge, face)
             BndLib.BndLib_Add2dCurve.AddOptimal(adaptor.Curve(), adaptor.FirstParameter(), adaptor.LastParameter(), 0.0, uv_box)
-            reversed_trim = _reversed(edge)
-            curve, domain = _curve_record(adaptor, reversed_trim)
+            reversed_trim = _reversed(edge) != reflected
+            curve, domain = _curve_record(adaptor, chart=chart, reversed_trim=reversed_trim)
             if BRep.BRep_Tool.Degenerated(edge):
                 topology = {"edge": None, "vertex": _pole_index(edge, vertex_index)}
             else:
                 edge_id = edge_ids[edge_index.FindIndex(edge)]
                 topology = {"edge": edge_id, "reversed": reversed_trim}
-                if curve["type"] == "line" and edges[edge_id]["curve"]["type"] == "line":
-                    if abs(domain[1] - edges[edge_id]["domain"][1]) > _TOLERANCE:
-                        raise NotImplementedError("The OCC line and trim use different parameter scales.")
-                    domain = edges[edge_id]["domain"]
             trims.append({**topology, "curve": curve, "domain": domain})
             explorer.Next()
         if len(trims) != wire.NbChildren():
             raise BrepInvalidError("Could not traverse all OCC edge uses in a face loop.")
+        if reflected:
+            trims.reverse()
         loops.append({"role": "outer" if wire.IsSame(outer) else "inner", "trims": trims})
-    return {"surface": surface, "uv_bounds": _uv_bounds(uv_box), "reversed": _reversed(shape), "loops": loops}
+    return {"surface": surface, "uv_bounds": _uv_bounds(uv_box, chart), "reversed": _reversed(shape) != reflected, "loops": loops}
 
 
 def _shell_records(shape, face_index):
@@ -229,7 +344,7 @@ def _component_record(shape):
             edge_ids[native_index] = len(edges)
             edges.append(_edge_record(edge, vertex_index, vertices))
     face_index = _shape_index(shape, TopAbs.TopAbs_FACE)
-    faces = [_face_record(face, vertex_index, edge_index, edge_ids, edges) for face in _shapes(face_index)]
+    faces = [_face_record(face, vertex_index, edge_index, edge_ids) for face in _shapes(face_index)]
     if shape.ShapeType() == TopAbs.TopAbs_FACE:
         return {"kind": "face", "vertices": vertices, "edges": edges, "faces": faces}
     return {"kind": "solid", "vertices": vertices, "edges": edges, "faces": faces, "shells": _shell_records(shape, face_index)}
@@ -274,70 +389,118 @@ def write_brep(native: object, *, units: str) -> "BrepInterchangeData":
 
 
 def _make_surface(record):
-    if record["type"] == "plane":
-        xaxis, yaxis = gp.gp_Vec(*record["xaxis"]), gp.gp_Vec(*record["yaxis"])
-        axes = gp.gp_Ax3(gp.gp_Pnt(*record["origin"]), gp.gp_Dir(xaxis.Crossed(yaxis)), gp.gp_Dir(xaxis))
-        return Geom.Geom_Plane(axes)
+    kind = record["type"]
+    data = record["data"]
+    if kind != "nurbs":
+        axes = frame_to_occ_ax3(Frame.__from_data__(data["frame"]))
+        if kind == "plane":
+            return Geom.Geom_Plane(axes), _IDENTITY_UV
+        if kind == "sphere":
+            return Geom.Geom_SphericalSurface(axes, data["radius"]), ((1 / _PERIOD, 0.0), (-1 / pi, 0.5))
+        if kind == "cylinder":
+            return Geom.Geom_CylindricalSurface(axes, data["radius"]), ((1 / _PERIOD, 0.0), (1.0, 0.0))
+        if kind == "cone":
+            radius, height = data["radius"], data["height"]
+            angle = -atan2(radius, height)
+            return Geom.Geom_ConicalSurface(axes, angle, radius), ((1 / _PERIOD, 0.0), (1 / hypot(radius, height), 0.0))
+        if kind == "torus":
+            return Geom.Geom_ToroidalSurface(axes, data["radius_axis"], data["radius_pipe"]), ((1 / _PERIOD, 0.0), (1 / _PERIOD, 0.0))
+        raise NotImplementedError("The declared COMPAS surface is unsupported by OCC BRep interchange.")
 
-    points = record["points"]
+    points = data["control_points"]
     poles = TColgp.TColgp_Array2OfPnt(1, len(points[0]), 1, len(points))
     for v, row in enumerate(points, 1):
         for u, point in enumerate(row, 1):
             poles.SetValue(u, v, gp.gp_Pnt(*point))
-    u_knots, u_mults = _split_knots(record["knots"][0])
-    v_knots, v_mults = _split_knots(record["knots"][1])
-    u_degree, v_degree = record["degrees"]
-    surface = Geom.Geom_BSplineSurface(poles, array2_from_floats2(record["weights"]), u_knots, v_knots, u_mults, v_mults, u_degree, v_degree, False, False)
-    if record["periodic"][0]:
+    u_knots, v_knots = array1_from_floats1(data["knots_u"]), array1_from_floats1(data["knots_v"])
+    u_mults, v_mults = array1_from_integers1(data["mults_u"]), array1_from_integers1(data["mults_v"])
+    surface = Geom.Geom_BSplineSurface(poles, array2_from_floats2(data["weights"]), u_knots, v_knots, u_mults, v_mults, data["degree_u"], data["degree_v"], False, False)
+    if data["is_periodic_u"]:
         surface.SetUPeriodic()
-    if record["periodic"][1]:
+    if data["is_periodic_v"]:
         surface.SetVPeriodic()
-    if any(record["periodic"]) and _surface_record(GeomAdaptor.GeomAdaptor_Surface(surface)) != record:
+    if (data["is_periodic_u"] or data["is_periodic_v"]) and _surface_record(GeomAdaptor.GeomAdaptor_Surface(surface))[0] != record:
         raise BrepInvalidError("OCC could not restore periodicity with the declared poles and knots.")
-    return surface
+    return surface, _IDENTITY_UV
 
 
-@overload
-def _make_curve(record, dimension: Literal[2], *, reversed_trim: bool = False) -> tuple[Geom2d.Geom2d_Curve, list[float]]: ...
-
-
-@overload
-def _make_curve(record, dimension: Literal[3], *, reversed_trim: bool = False) -> tuple[Geom.Geom_Curve, list[float]]: ...
-
-
-def _make_curve(record, dimension: Literal[2, 3], *, reversed_trim: bool = False) -> tuple[Union[Geom2d.Geom2d_Curve, Geom.Geom_Curve], list[float]]:
+def _make_curve3d(record) -> tuple[Geom.Geom_Curve, list[float]]:
     curve, domain = record["curve"], record["domain"]
+    data = curve["data"]
     if curve["type"] == "line":
-        first, last = curve["points"]
-        if reversed_trim:
-            first, last = last, first
+        first, last = data["start"], data["end"]
         length = dist(first, last)
-        if length <= 0:
-            raise BrepInvalidError("A linear OCC curve cannot have coincident endpoints.")
-        if domain[0] != 0 or abs(domain[1] - length) > _TOLERANCE:
-            raise NotImplementedError("OCC linear curves require length parameter intervals starting at zero.")
-        direction = [(end - start) / length for start, end in zip(first, last)]
-        if dimension == 2:
-            return Geom2d.Geom2d_Line(gp.gp_Pnt2d(*first), gp.gp_Dir2d(*direction)), domain
+        if abs(domain[0]) > _TOLERANCE or abs(domain[1] - length) > _TOLERANCE:
+            raise NotImplementedError("OCC linear edges require length parameter intervals starting at zero.")
+        direction = [end - start for start, end in zip(first, last)]
         return Geom.Geom_Line(gp.gp_Pnt(*first), gp.gp_Dir(*direction)), domain
-
-    points = curve["points"]
-    weights = array1_from_floats1(curve["weights"])
-    knots, multiplicities = _split_knots(curve["knots"])
-    if dimension == 2:
-        poles2d = TColgp.TColgp_Array1OfPnt2d(1, len(points))
-        for index, point in enumerate(points, 1):
-            poles2d.SetValue(index, gp.gp_Pnt2d(*point))
-        native = Geom2d.Geom2d_BSplineCurve(poles2d, weights, knots, multiplicities, curve["degree"], False)
-    else:
-        poles3d = TColgp.TColgp_Array1OfPnt(1, len(points))
-        for index, point in enumerate(points, 1):
-            poles3d.SetValue(index, gp.gp_Pnt(*point))
-        native = Geom.Geom_BSplineCurve(poles3d, weights, knots, multiplicities, curve["degree"], False)
-    if reversed_trim:
-        domain = [native.ReversedParameter(domain[1]), native.ReversedParameter(domain[0])]
-        native.Reverse()
+    if curve["type"] in ("arc", "circle"):
+        axes = frame_to_occ_ax2(Frame.__from_data__(data["frame"]))
+        return Geom.Geom_Circle(axes, data["radius"]), domain
+    if data["is_periodic"]:
+        raise NotImplementedError("Periodic OCC B-spline edges are unsupported.")
+    points = data["points"]
+    poles = TColgp.TColgp_Array1OfPnt(1, len(points))
+    for index, point in enumerate(points, 1):
+        poles.SetValue(index, gp.gp_Pnt(*point))
+    native = Geom.Geom_BSplineCurve(
+        poles,
+        array1_from_floats1(data["weights"]),
+        array1_from_floats1(data["knots"]),
+        array1_from_integers1(data["multiplicities"]),
+        data["degree"],
+        False,
+    )
     return native, domain
+
+
+def _make_circle2d(data, source, target, chart, reversed_curve):
+    if abs((source[1] - source[0]) - (target[1] - target[0])) > _TOLERANCE:
+        raise NotImplementedError("An OCC circular pcurve requires a radian interval.")
+    scales = [scale for scale, _ in chart]
+    if abs(abs(scales[0]) - abs(scales[1])) > _TOLERANCE:
+        raise NotImplementedError("A circular pcurve cannot be converted from a nonuniform UV chart.")
+    frame = data["frame"]
+    sign = -1 if reversed_curve else 1
+    angle = source[1] + target[0] if reversed_curve else source[0] - target[0]
+    radial, tangent = [], []
+    for x, y, scale in zip(frame["xaxis"], frame["yaxis"], scales):
+        radial.append((x * cos(angle) + y * sin(angle)) * scale)
+        tangent.append((-x * sin(angle) + y * cos(angle)) * scale * sign)
+    center = _uv_point(frame["point"][:2], chart)
+    axes = gp.gp_Ax22d(gp.gp_Pnt2d(*center), gp.gp_Dir2d(*radial), gp.gp_Dir2d(*tangent))
+    return Geom2d.Geom2d_Circle(gp.gp_Circ2d(axes, data["radius"] * abs(scales[0])))
+
+
+def _make_curve2d(record, chart, domain, *, reversed_curve: bool) -> Geom2d.Geom2d_Curve:
+    curve, source = record["curve"], record["domain"]
+    if curve["type"] in ("arc", "circle"):
+        return _make_circle2d(curve["data"], source, domain, chart, reversed_curve)
+    points = [_uv_point(point, chart) for point in curve["points"]]
+    if curve["type"] == "line":
+        if reversed_curve:
+            points.reverse()
+        first, last = points
+        length = dist(first, last)
+        if abs(domain[1] - domain[0] - length) <= _TOLERANCE:
+            direction = gp.gp_Dir2d(*(end - start for start, end in zip(first, last)))
+            origin = gp.gp_Pnt2d(*first).Translated(gp.gp_Vec2d(direction).Multiplied(-domain[0]))
+            return Geom2d.Geom2d_Line(origin, direction)
+        # An exact degree-one spline supplies a different parameter speed.
+        degree, knots, weights = 1, [domain[0]] * 2 + [domain[1]] * 2, [1.0, 1.0]
+    else:
+        degree, knots, weights = curve["degree"], curve["knots"], curve["weights"]
+        if reversed_curve:
+            points.reverse()
+            weights = list(reversed(weights))
+            knots = [source[0] + source[1] - knot for knot in reversed(knots)]
+        scale = (domain[1] - domain[0]) / (source[1] - source[0])
+        knots = [domain[0] + (knot - source[0]) * scale for knot in knots]
+    poles = TColgp.TColgp_Array1OfPnt2d(1, len(points))
+    for index, point in enumerate(points, 1):
+        poles.SetValue(index, gp.gp_Pnt2d(*point))
+    native_knots, multiplicities = _split_knots(knots)
+    return Geom2d.Geom2d_BSplineCurve(poles, array1_from_floats1(weights), native_knots, multiplicities, degree, False)
 
 
 def _check_lift(surface, pcurve, domain, point_at, tolerance):
@@ -364,7 +527,9 @@ def _make_singular_edge(builder, face, vertex, pcurve, domain, tolerance):
 
 def _make_face(builder, record, vertices, native_edges, native_curves, edges, tolerances):
     model_tolerance = tolerances["model"]
-    surface = _make_surface(record["surface"])
+    surface, chart = _make_surface(record["surface"])
+    reflected = _uv_reflected(chart)
+    wire_to_native = _inverse_chart(chart)
     face = TopoDS.TopoDS_Face()
     builder.MakeFace(face, surface, model_tolerance)
     uses = {}
@@ -373,10 +538,11 @@ def _make_face(builder, record, vertices, native_edges, native_curves, edges, to
     for loop in record["loops"]:
         wire = TopoDS.TopoDS_Wire()
         builder.MakeWire(wire)
-        for trim in loop["trims"]:
+        for trim in reversed(loop["trims"]) if reflected else loop["trims"]:
             edge_id = trim["edge"]
-            reversed_trim = trim.get("reversed", False)
-            pcurve, domain = _make_curve(trim, 2, reversed_trim=reversed_trim)
+            domain = trim["domain"] if edge_id is None else edges[edge_id]["domain"]
+            reversed_trim = reflected if edge_id is None else trim["reversed"]
+            pcurve = _make_curve2d(trim, wire_to_native, domain, reversed_curve=reversed_trim)
             BndLib.BndLib_Add2dCurve.AddOptimal(pcurve, domain[0], domain[1], 0.0, uv_box)
             if edge_id is None:
                 vertex = vertices[trim["vertex"]]
@@ -384,12 +550,10 @@ def _make_face(builder, record, vertices, native_edges, native_curves, edges, to
                 _check_lift(surface, pcurve, domain, lambda _: point, model_tolerance)
                 edge = _make_singular_edge(builder, face, vertex, pcurve, domain, model_tolerance)
             else:
-                if domain != edges[edge_id]["domain"]:
-                    raise NotImplementedError("OCC interchange requires matching effective intervals on each edge and its UV trims.")
                 _check_lift(surface, pcurve, domain, native_curves[edge_id].Value, model_tolerance)
-                uses.setdefault(edge_id, {})[reversed_trim] = pcurve
+                uses.setdefault(edge_id, {})[reversed_trim != reflected] = pcurve
                 edge = native_edges[edge_id]
-            builder.Add(wire, edge.Reversed() if reversed_trim else edge)
+            builder.Add(wire, edge.Reversed() if reversed_trim != reflected else edge)
         wire.Closed(True)
         builder.Add(face, wire)
         if loop["role"] == "outer":
@@ -405,10 +569,10 @@ def _make_face(builder, record, vertices, native_edges, native_curves, edges, to
         builder.Range(edge, face, *edges[index]["domain"])
     if declared_outer is None or not BRepTools.breptools.OuterWire(face).IsSame(declared_outer):
         raise ValueError("The declared outer loop differs from the native OCC outer wire.")
-    for measured, declared in zip(_uv_bounds(uv_box), record["uv_bounds"]):
+    for measured, declared in zip(_uv_bounds(uv_box, chart), record["uv_bounds"]):
         if any(abs(actual - expected) > tolerances["uv"] for actual, expected in zip(measured, declared)):
             raise ValueError("Face uv_bounds do not match the trim extents.")
-    if record["reversed"]:
+    if record["reversed"] != reflected:
         face.Reverse()
     return face
 
@@ -440,7 +604,7 @@ def _make_component(builder, record, tolerances):
         vertices.append(vertex)
     native_edges, native_curves = [], []
     for edge_record in record["edges"]:
-        curve, domain = _make_curve(edge_record, 3)
+        curve, domain = _make_curve3d(edge_record)
         start, end = edge_record["vertices"]
         for parameter, vertex in zip(domain, (vertices[start], vertices[end])):
             if curve.Value(parameter).Distance(BRep.BRep_Tool.Pnt(vertex)) > tolerance:

@@ -7,6 +7,7 @@ from compas.geometry import Box
 from compas.geometry import Brep
 from compas.geometry import BrepEdge
 from compas.geometry import BrepFace
+from compas.geometry import BrepInterchangeData
 from compas.geometry import BrepLoop
 from compas.geometry import BrepTrim
 from compas.geometry import BrepVertex
@@ -20,21 +21,20 @@ from compas_occ.plugins.brep import brep_orientation
 from compas_occ.plugins.brep import brep_overlap
 from compas_occ.plugins.brep import brep_shells
 from compas_occ.plugins.brep import brep_solids
-from compas_occ.plugins.brep import brep_to_data
 from compas_occ.plugins.brep import brep_to_tessellation
 from compas_occ.plugins.brep import brep_trims
 from compas_occ.plugins.brep import brep_type
 from compas_occ.plugins.brep import brep_vertices
 from compas_occ.plugins.brep import from_box
 from compas_occ.plugins.brep import from_native
-
+from compas_occ.plugins.brep import write_brep_interchange
 
 brep = cast(Brep, object())
 
 assert_type(from_box(Box(1)), Brep)
 assert_type(from_native(cast(Any, object())), Brep)
 assert_type(brep_area(brep), float)
-assert_type(brep_to_data(brep), dict[str, Any])
+assert_type(write_brep_interchange(brep.native_brep, units="mm"), BrepInterchangeData)
 assert_type(brep_to_tessellation(brep, linear_deflection=0.01, angular_deflection=12.0), Tessellation)
 assert_type(brep.to_tessellation(linear_deflection=0.01, angular_deflection=12.0), Tessellation)
 assert_type(brep_orientation(brep), Literal[0, 1, 2, 3])

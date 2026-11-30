@@ -12,6 +12,8 @@ from OCC.Core import gp
 import pytest
 
 from compas.geometry import Brep
+from compas.geometry import Arc
+from compas.geometry import brep_json_context
 from compas.geometry.brep.errors import BrepInvalidError
 
 
@@ -24,8 +26,8 @@ def _round_trip(brep):
     return data, Brep.from_interchange_data(json.loads(json.dumps(data, allow_nan=False)), backend="occ")
 
 
-def test_shared_occ_interchange_and_legacy_persistence():
-    brep = Brep(native_brep=_box((0, 0, 0), (1, 2, 3)))
+def test_shared_occ_interchange_and_standard_persistence():
+    brep = Brep(native_brep=_box((0, 0, 0), (1, 2, 3)), units="mm")
 
     data, restored = _round_trip(brep)
 
@@ -36,8 +38,9 @@ def test_shared_occ_interchange_and_legacy_persistence():
     assert restored.is_valid
     assert restored.area == pytest.approx(22)
     assert restored.volume == pytest.approx(6)
-    assert brep.__data__["schema"] == "compas.brep"
-    assert Brep.from_jsonstring(brep.to_jsonstring()).volume == pytest.approx(6)
+    assert brep.__data__ == data
+    with brep_json_context(backend="occ"):
+        assert Brep.from_jsonstring(brep.to_jsonstring()).volume == pytest.approx(6)
 
 
 def test_compound_preserves_distinct_solids_and_the_inner_shell():
@@ -87,13 +90,25 @@ def test_occ_rejects_contradictory_uv_bounds_and_invalid_native_shapes():
         Brep(native_brep=TopoDS.TopoDS_Shape()).to_interchange_data(backend="occ", units="mm")
 
 
-def test_occ_identifies_unsupported_geometry_and_invalid_native_type():
-    sphere = BRepPrimAPI.BRepPrimAPI_MakeSphere(2).Solid()
-    with pytest.raises(NotImplementedError, match="surfaces|curves"):
-        Brep(native_brep=sphere).to_interchange_data(backend="occ", units="mm")
+def test_occ_identifies_unsupported_topology_and_invalid_native_type():
+    shell = BRepPrimAPI.BRepPrimAPI_MakeSphere(2).Shell()
+    with pytest.raises(NotImplementedError, match="supports faces, solids"):
+        Brep(native_brep=shell).to_interchange_data(backend="occ", units="mm")
 
     with pytest.raises(TypeError, match="TopoDS_Shape"):
         Brep(native_brep=object()).to_interchange_data(backend="occ", units="mm")
+
+
+def test_trimmed_sphere_round_trip_retains_circular_arcs():
+    brep = Brep(native_brep=BRepPrimAPI.BRepPrimAPI_MakeSphere(2, -1.3, 0.9, 1.83).Solid())
+    data, restored = _round_trip(brep)
+    arcs = [edge for edge in data["components"][0]["edges"] if edge["curve"]["type"] == "arc"]
+    assert len(arcs) == 4
+    for edge in arcs:
+        arc = Arc.__from_data__(edge["curve"]["data"])
+        assert arc.angle == pytest.approx(edge["domain"][1] - edge["domain"][0])
+    assert restored.is_valid
+    assert restored.volume == pytest.approx(brep.volume)
 
 
 def test_occ_rejects_noncanonical_linear_parameter_intervals():

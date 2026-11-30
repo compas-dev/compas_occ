@@ -195,21 +195,6 @@ def from_boolean_union(brep_a: "Brep | list[Brep]", brep_b: "Brep | list[Brep]")
     return _factory("from_boolean_union", _occ_breps(brep_a), _occ_breps(brep_b))
 
 
-@plugin(category="brep-serialization", requires=["OCC"])
-def brep_to_data(brep: "Brep") -> dict[str, Any]:
-    return _occ(brep).to_data(include_native=True, units=brep.units)
-
-
-@plugin(category="brep-serialization", requires=["OCC"])
-def brep_rebuild(brep: "Brep", data: dict[str, Any]) -> None:
-    from compas_occ.brep import OCCBrep
-
-    rebuilt = OCCBrep.from_data(data)
-    brep._native_brep = rebuilt.native_brep
-    units = data.get("units")
-    brep.units = units if isinstance(units, str) and units else None
-
-
 @plugin(category="brep-queries", requires=["OCC"])
 def brep_area(brep: "Brep") -> float:
     return _occ(brep).area

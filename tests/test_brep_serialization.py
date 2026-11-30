@@ -6,6 +6,7 @@ from compas.geometry import Box
 from compas.geometry import Brep
 from compas.geometry import Circle
 from compas.geometry import Plane
+from compas.geometry import brep_json_context
 
 from compas_occ.brep import OCCBrep
 from compas_occ.brep import OCCBrepEdge
@@ -96,10 +97,12 @@ def test_standard_occ_json_uses_exact_native_payload():
     assert restored.volume == pytest.approx(original.volume)
 
 
-def test_stable_brep_json_uses_serialization_plugins():
+def test_stable_brep_json_uses_interchange_codec():
     original = Brep.from_box(Box(1))
+    original.units = "mm"
 
-    restored = Brep.from_jsonstring(original.to_jsonstring())
+    with brep_json_context(backend="occ"):
+        restored = Brep.from_jsonstring(original.to_jsonstring())
 
     assert type(restored) is Brep
     assert restored.is_valid
