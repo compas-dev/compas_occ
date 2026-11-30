@@ -4,6 +4,10 @@
 
 ## Shared BRep JSON interchange
 
+Use a COMPAS Core build that includes the BRep interchange API. The
+registered OCC codec uses that API to write the shared JSON payload and
+read it with `brep_json_context(backend="occ")`.
+
 Call `to_interchange_data(backend="occ", units="mm")` and
 `Brep.from_interchange_data(data, backend="occ")` on the COMPAS `Brep`
 API. The codec exchanges planes and NURBS support surfaces, straight and
