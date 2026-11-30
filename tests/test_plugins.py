@@ -29,7 +29,7 @@ def test_entry_point_exposes_factory_plugins():
     manager = PluginManager(entry_points_provider=lambda *, group: entry_points)
     occ_modules = {name for name in sys.modules if name == "OCC" or name.startswith("OCC.")}
 
-    assert manager.load_plugins() == 130
+    assert manager.load_plugins() == 133
     assert {name for name in sys.modules if name == "OCC" or name.startswith("OCC.")} == occ_modules
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-factories", "from_box") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-operations", "from_boolean_union") in manager.registry
@@ -45,6 +45,9 @@ def test_entry_point_exposes_factory_plugins():
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-operations", "brep_copy") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-operations", "brep_transform") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "brep-io", "brep_to_step") in manager.registry
+    assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "occ.read") in manager.registry
+    assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "occ.write") in manager.registry
+    assert ExtensionPoint("https://plugins.compas.dev/", "brep-interchange", "writer_backend") in manager.registry
     assert ExtensionPoint("https://plugins.compas.dev/", "intersections", "intersection_surface_brep") in manager.registry
 
 

@@ -5,6 +5,7 @@ from os import PathLike
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
+from typing import Optional
 from typing import cast
 
 from compas.plugins import plugin
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from compas.geometry import Brep
     from compas.geometry import BrepEdge
     from compas.geometry import BrepFace
+    from compas.geometry import BrepInterchangeData
     from compas.geometry import BrepLoop
     from compas.geometry import BrepTrim
     from compas.geometry import BrepVertex
@@ -70,6 +72,28 @@ def _unique(items):
         if not any(item.is_same(other) for other in unique):
             unique.append(item)
     return unique
+
+
+@plugin(category="brep-interchange", pluggable_name="occ.read", requires=["OCC"])
+def read_brep_interchange(data: "BrepInterchangeData") -> object:
+    from compas_occ.brep.interchange import read_brep
+
+    return read_brep(data)
+
+
+@plugin(category="brep-interchange", pluggable_name="occ.write", requires=["OCC"])
+def write_brep_interchange(native: object, *, units: str) -> "BrepInterchangeData":
+    from compas_occ.brep.interchange import write_brep
+
+    return write_brep(native, units=units)
+
+
+@plugin(category="brep-interchange", pluggable_name="writer_backend", requires=["OCC"])
+def brep_interchange_writer_backend(native: object) -> Optional[str]:
+    """Claim native OCC shapes for the OCC interchange writer."""
+    from OCC.Core.TopoDS import TopoDS_Shape
+
+    return "occ" if isinstance(native, TopoDS_Shape) else None
 
 
 @plugin(category="brep-factories", requires=["OCC"])
@@ -173,7 +197,7 @@ def from_boolean_union(brep_a: "Brep | list[Brep]", brep_b: "Brep | list[Brep]")
 
 @plugin(category="brep-serialization", requires=["OCC"])
 def brep_to_data(brep: "Brep") -> dict[str, Any]:
-    return _occ(brep).to_data(include_native=True)
+    return _occ(brep).to_data(include_native=True, units=brep.units)
 
 
 @plugin(category="brep-serialization", requires=["OCC"])
@@ -182,6 +206,8 @@ def brep_rebuild(brep: "Brep", data: dict[str, Any]) -> None:
 
     rebuilt = OCCBrep.from_data(data)
     brep._native_brep = rebuilt.native_brep
+    units = data.get("units")
+    brep.units = units if isinstance(units, str) and units else None
 
 
 @plugin(category="brep-queries", requires=["OCC"])

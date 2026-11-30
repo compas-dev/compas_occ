@@ -16,7 +16,11 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_registered_brep_plugin_signatures_match_core_contracts():
-    registered = {name: function for name, function in vars(occ_brep).items() if callable(function) and hasattr(function, "__plugin_spec__")}
+    registered = {
+        name: function
+        for name, function in vars(occ_brep).items()
+        if callable(function) and hasattr(function, "__plugin_spec__") and function.__plugin_spec__.extension_point.category != "brep-interchange"
+    }
 
     assert len(registered) == 63
     for name, function in registered.items():
