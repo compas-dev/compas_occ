@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Optional
 
 from OCC.Core import BRepAlgo
 from OCC.Core import BRepBuilderAPI
@@ -15,6 +16,7 @@ from compas.geometry import Polyline
 from compas.geometry import Surface
 from compas.itertools import pairwise
 
+from ._element_attributes import _ElementAttributes
 from .brepedge import OCCBrepEdge
 from .brepvertex import OCCBrepVertex
 
@@ -65,9 +67,10 @@ class OCCBrepLoop(BrepLoop):
     def __from_data__(cls, data: dict) -> "OCCBrepLoop":
         raise NotImplementedError
 
-    def __init__(self, occ_wire: TopoDS.TopoDS_Wire):
+    def __init__(self, occ_wire: TopoDS.TopoDS_Wire, *, _attributes: Optional[_ElementAttributes] = None) -> None:
         super().__init__()
         self._occ_wire = occ_wire
+        self._attributes_owner = _attributes
 
     def __eq__(self, other: object) -> bool:
         return self.is_equal(other)
@@ -146,7 +149,7 @@ class OCCBrepLoop(BrepLoop):
         explorer = BRepTools.BRepTools_WireExplorer(self.occ_wire)
         while explorer.More():
             vertex = explorer.CurrentVertex()
-            vertices.append(OCCBrepVertex(vertex))
+            vertices.append(OCCBrepVertex(vertex, _attributes=self._attributes_owner))
             explorer.Next()
         return vertices
 
@@ -156,7 +159,7 @@ class OCCBrepLoop(BrepLoop):
         explorer = BRepTools.BRepTools_WireExplorer(self.occ_wire)
         while explorer.More():
             edge = explorer.Current()
-            edges.append(OCCBrepEdge(edge))
+            edges.append(OCCBrepEdge(edge, _attributes=self._attributes_owner))
             explorer.Next()
         return edges
 

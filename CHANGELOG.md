@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Added PEP 561 typed-package metadata and installed-wheel consumer verification.
 * Added a versioned, backend-neutral BRep JSON schema with optional Base64-encoded native OCC payloads and legacy-data loading.
+* Added the OCC codec for COMPAS BRep JSON, including analytic planes, spheres, cylinders, cones, and tori, trimmed rational NURBS faces, cavity solids, and compounds of solids. The standard COMPAS JSON API uses the shared geometry and topology payload for OCC BReps with declared millimetre units.
+* Preserve vertex, edge, and face attributes and GUIDs through shared BRep JSON. Adjacent OCC wrappers share the same attribute dictionary for each native element.
 * Added OCC providers for line, plane, curve, surface, and BRep intersection pluggables.
 * Added STEP document, reader, and writer APIs for exchanging multiple geometries.
 * Added IGES document, reader, and writer APIs for exchanging multiple geometries.

@@ -50,8 +50,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/compas-core-dist"
           git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/compas-occ-source"
           git clone --filter=blob:none --no-checkout https://github.com/compas-dev/compas.git "$RUNNER_TEMP/compas-core-source"
-          git -C "$RUNNER_TEMP/compas-core-source" fetch --depth 1 origin 3c1a2e8e0e5c4c14292ecf4bb38c82e5b977273e
-          git -C "$RUNNER_TEMP/compas-core-source" checkout --detach 3c1a2e8e0e5c4c14292ecf4bb38c82e5b977273e
+          git -C "$RUNNER_TEMP/compas-core-source" fetch --depth 1 origin 097cabc6ac86141ce3b588e7489c594449c2e358
+          git -C "$RUNNER_TEMP/compas-core-source" checkout --detach 097cabc6ac86141ce3b588e7489c594449c2e358
           cd "$RUNNER_TEMP/compas-core-source"
           VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python -m build --wheel --outdir "$RUNNER_TEMP/compas-core-dist"
           cd "$RUNNER_TEMP/compas-occ-source"
