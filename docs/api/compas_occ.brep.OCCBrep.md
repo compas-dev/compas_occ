@@ -22,6 +22,21 @@ solids. The OCC codec supports millimetres and validates model-space
 correspondence between 3D edges and UV trims before attaching them to faces.
 Circular intervals use radians. Linear 3D edges are parameterized by length.
 
+## Vertex, edge, and face attributes
+
+The COMPAS `Brep` exposes a mutable `attributes` dictionary and a `guid`
+on each vertex, edge, and face. Repeated queries for the same OCC element
+share that dictionary. This includes querying an edge through a face or
+loop, and querying a shared seam from either side. The interchange JSON
+preserves these GUIDs and attributes. Use JSON objects, arrays, strings,
+finite numbers, booleans, and null values for attributes.
+
+An in-place transform keeps element GUIDs and dictionaries. A copy gets
+new element GUIDs and independent attribute dictionaries. Operations
+such as booleans can create new elements. A degenerate OCC pole edge
+represents a singular trim and has no edge entry in interchange JSON.
+Attach pole attributes to the vertex.
+
 The `OCCBrep` persistence API continues to read and write the existing
 `compas.brep` payload and optional native BREP data.
 

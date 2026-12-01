@@ -40,6 +40,7 @@ from compas_occ.geometry import OCCCurve2d
 from compas_occ.geometry import OCCSurface
 from compas_occ.occ import occ_shape_find_vertices
 
+from ._element_attributes import _ElementAttributes
 from .brepvertex import OCCBrepVertex
 
 
@@ -109,11 +110,14 @@ class OCCBrepEdge(BrepEdge):
     def __from_data__(cls, data: dict) -> "OCCBrepEdge":
         raise NotImplementedError
 
-    def __init__(self, occ_edge: TopoDS.TopoDS_Edge) -> None:
+    def __init__(self, occ_edge: TopoDS.TopoDS_Edge, *, _attributes: Optional[_ElementAttributes] = None) -> None:
         super().__init__()
         self._occ_adaptor = None
         self._occ_edge = occ_edge
         self.is_2d = False
+        self._attributes_owner = _attributes
+        if _attributes is not None:
+            _attributes.bind(self, occ_edge)
 
     def __eq__(self, other: object) -> bool:
         return self.is_equal(other)
@@ -276,15 +280,15 @@ class OCCBrepEdge(BrepEdge):
 
     @property
     def vertices(self) -> list[BrepVertex]:
-        return [OCCBrepVertex(vertex) for vertex in occ_shape_find_vertices(self.occ_edge)]
+        return [OCCBrepVertex(vertex, _attributes=self._attributes_owner) for vertex in occ_shape_find_vertices(self.occ_edge)]
 
     @property
     def first_vertex(self) -> OCCBrepVertex:
-        return OCCBrepVertex(TopExp.topexp.FirstVertex(self.occ_edge, True))
+        return OCCBrepVertex(TopExp.topexp.FirstVertex(self.occ_edge, True), _attributes=self._attributes_owner)
 
     @property
     def last_vertex(self) -> OCCBrepVertex:
-        return OCCBrepVertex(TopExp.topexp.LastVertex(self.occ_edge, True))
+        return OCCBrepVertex(TopExp.topexp.LastVertex(self.occ_edge, True), _attributes=self._attributes_owner)
 
     @property
     def length(self) -> float:

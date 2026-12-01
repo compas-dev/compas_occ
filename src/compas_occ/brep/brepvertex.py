@@ -1,3 +1,5 @@
+from typing import Optional
+
 from OCC.Core import BRep
 from OCC.Core import BRepBuilderAPI
 from OCC.Core import TopoDS
@@ -5,6 +7,8 @@ from OCC.Core import TopoDS
 from compas.geometry import BrepVertex
 from compas.geometry import Point
 from compas_occ.conversions.geometry import point_to_occ
+
+from ._element_attributes import _ElementAttributes
 
 
 class OCCBrepVertex(BrepVertex):
@@ -32,9 +36,11 @@ class OCCBrepVertex(BrepVertex):
     def __from_data__(cls, data: dict) -> "OCCBrepVertex":
         raise NotImplementedError
 
-    def __init__(self, occ_vertex: TopoDS.TopoDS_Vertex):
+    def __init__(self, occ_vertex: TopoDS.TopoDS_Vertex, *, _attributes: Optional[_ElementAttributes] = None) -> None:
         super().__init__()
         self._occ_vertex = occ_vertex
+        if _attributes is not None:
+            _attributes.bind(self, occ_vertex)
 
     def __eq__(self, other: object) -> bool:
         return self.is_equal(other)

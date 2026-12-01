@@ -68,6 +68,9 @@ from compas_occ.occ import occ_shape_find_solids
 from compas_occ.occ import occ_shape_find_vertices
 from compas_occ.occ import split_shapes
 
+from ._element_attributes import _attach_element_attributes
+from ._element_attributes import _remap_element_attributes
+from ._element_attributes import _require_element_attributes
 from .brepedge import OCCBrepEdge
 from .brepface import OCCBrepFace
 from .breploop import OCCBrepLoop
@@ -189,9 +192,10 @@ class OCCBrep(Data):
 
         """
         builder = BRepBuilderAPI.BRepBuilderAPI_Copy(self.occ_shape)
-        builder.Perform(self.occ_shape)
         target_cls = cls or type(self)
-        brep = target_cls.from_native(builder.Shape())
+        shape = builder.Shape()
+        _remap_element_attributes(self.occ_shape, shape, builder, copy=True)
+        brep = target_cls.from_native(shape)
         brep.name = self.name
         if copy_guid:
             brep._guid = self.guid
@@ -363,38 +367,46 @@ class OCCBrep(Data):
         # that means, the vertices, the vertices of the edges, the vertices of the faces, ...
         # many of those vertices are duplicates
         if self._vertices is None:
-            self._vertices = [OCCBrepVertex(vertex) for vertex in occ_shape_find_vertices(self.occ_shape)]
+            attributes = _require_element_attributes(self.occ_shape)
+            self._vertices = [OCCBrepVertex(vertex, _attributes=attributes) for vertex in occ_shape_find_vertices(self.occ_shape)]
         return self._vertices
 
     @property
     def edges(self) -> list[OCCBrepEdge]:
         if self._edges is None:
-            self._edges = [OCCBrepEdge(edge) for edge in occ_shape_find_edges(self.occ_shape)]
+            attributes = _require_element_attributes(self.occ_shape)
+            self._edges = [OCCBrepEdge(edge, _attributes=attributes) for edge in occ_shape_find_edges(self.occ_shape)]
         return self._edges
 
     @property
     def loops(self) -> list[OCCBrepLoop]:
         if self._loops is None:
-            self._loops = [OCCBrepLoop(wire) for wire in occ_shape_find_loops(self.occ_shape)]
+            attributes = _require_element_attributes(self.occ_shape)
+            self._loops = [OCCBrepLoop(wire, _attributes=attributes) for wire in occ_shape_find_loops(self.occ_shape)]
         return self._loops
 
     @property
     def faces(self) -> list[OCCBrepFace]:
         if self._faces is None:
-            self._faces = [OCCBrepFace(face) for face in occ_shape_find_faces(self.occ_shape)]
+            attributes = _require_element_attributes(self.occ_shape)
+            self._faces = [OCCBrepFace(face, _attributes=attributes) for face in occ_shape_find_faces(self.occ_shape)]
         return self._faces
 
     @property
     def shells(self) -> list["OCCBrep"]:
         if self._shells is None:
-            self._shells = [OCCBrep.from_native(shell) for shell in occ_shape_find_shells(self.occ_shape)]
+            self._shells = [self._subbrep(shell) for shell in occ_shape_find_shells(self.occ_shape)]
         return self._shells
 
     @property
     def solids(self) -> list["OCCBrep"]:
         if self._solids is None:
-            self._solids = [OCCBrep.from_native(solid) for solid in occ_shape_find_solids(self.occ_shape)]
+            self._solids = [self._subbrep(solid) for solid in occ_shape_find_solids(self.occ_shape)]
         return self._solids
+
+    def _subbrep(self, shape: TopoDS.TopoDS_Shape) -> "OCCBrep":
+        _attach_element_attributes(shape, _require_element_attributes(self.occ_shape))
+        return OCCBrep.from_native(shape)
 
     # ==============================================================================
     # Geometric Properties
@@ -1543,9 +1555,10 @@ class OCCBrep(Data):
             map,
         )
         results = map.FindFromKey(vertex.native_vertex)
+        attributes = _require_element_attributes(self.occ_shape)
         vertices = []
         for shape in results:
-            edge = OCCBrepEdge(TopoDS.topods.Edge(shape))
+            edge = OCCBrepEdge(TopoDS.topods.Edge(shape), _attributes=attributes)
             if not edge.first_vertex.occ_vertex.IsSame(vertex.native_vertex):
                 vertices.append(edge.first_vertex)
             else:
@@ -1575,9 +1588,10 @@ class OCCBrep(Data):
             map,
         )
         results = map.FindFromKey(vertex.native_vertex)
+        attributes = _require_element_attributes(self.occ_shape)
         edges = []
         for shape in results:
-            edges.append(OCCBrepEdge(TopoDS.topods.Edge(shape)))
+            edges.append(OCCBrepEdge(TopoDS.topods.Edge(shape), _attributes=attributes))
         return edges
 
     def vertex_faces(self, vertex: OCCBrepVertex) -> list[OCCBrepFace]:
@@ -1603,9 +1617,10 @@ class OCCBrep(Data):
             map,
         )
         results = map.FindFromKey(vertex.occ_vertex)
+        attributes = _require_element_attributes(self.occ_shape)
         faces = []
         for shape in results:
-            faces.append(OCCBrepFace(TopoDS.topods.Face(shape)))
+            faces.append(OCCBrepFace(TopoDS.topods.Face(shape), _attributes=attributes))
         return faces
 
     def edge_faces(self, edge: OCCBrepEdge) -> list[OCCBrepFace]:
@@ -1631,9 +1646,10 @@ class OCCBrep(Data):
             map,
         )
         results = map.FindFromKey(edge.occ_edge)
+        attributes = _require_element_attributes(self.occ_shape)
         faces = []
         for shape in results:
-            faces.append(OCCBrepFace(TopoDS.topods.Face(shape)))
+            faces.append(OCCBrepFace(TopoDS.topods.Face(shape), _attributes=attributes))
         return faces
 
     def edge_loops(self, edge: OCCBrepEdge) -> list[OCCBrepLoop]:
@@ -1659,9 +1675,10 @@ class OCCBrep(Data):
             map,
         )
         results = map.FindFromKey(edge.occ_edge)
+        attributes = _require_element_attributes(self.occ_shape)
         loops = []
         for shape in results:
-            loops.append(OCCBrepLoop(TopoDS.topods.Wire(shape)))
+            loops.append(OCCBrepLoop(TopoDS.topods.Wire(shape), _attributes=attributes))
         return loops
 
     # ==============================================================================
@@ -2059,17 +2076,19 @@ class OCCBrep(Data):
 
         overlaps1 = proximity.OverlapSubShapes1()
         keys1 = overlaps1.Keys()
+        attributes1 = _require_element_attributes(self.occ_shape)
         faces1 = []
         for key in keys1:
             face = proximity.GetSubShape1(key)
-            faces1.append(OCCBrepFace(TopoDS.topods.Face(face)))
+            faces1.append(OCCBrepFace(TopoDS.topods.Face(face), _attributes=attributes1))
 
         overlaps2 = proximity.OverlapSubShapes2()
         keys2 = overlaps2.Keys()
+        attributes2 = _require_element_attributes(other.occ_shape)
         faces2 = []
         for key in keys2:
             face = proximity.GetSubShape2(key)
-            faces2.append(OCCBrepFace(TopoDS.topods.Face(face)))
+            faces2.append(OCCBrepFace(TopoDS.topods.Face(face), _attributes=attributes2))
 
         return faces1, faces2
 
@@ -2196,7 +2215,8 @@ class OCCBrep(Data):
         trsf = compas_transformation_to_trsf(matrix)
         builder = BRepBuilderAPI.BRepBuilderAPI_Transform(self.occ_shape, trsf, True)
         shape = builder.ModifiedShape(self.occ_shape)
-        self._occ_shape = shape
+        _remap_element_attributes(self.occ_shape, shape, builder, copy=False)
+        self.occ_shape = shape
 
     def transformed(self, matrix: compas.geometry.Transformation) -> "OCCBrep":
         """
@@ -2215,6 +2235,7 @@ class OCCBrep(Data):
         trsf = compas_transformation_to_trsf(matrix)
         builder = BRepBuilderAPI.BRepBuilderAPI_Transform(self.occ_shape, trsf, True)
         shape = builder.ModifiedShape(self.occ_shape)
+        _remap_element_attributes(self.occ_shape, shape, builder, copy=True)
         return OCCBrep.from_shape(shape)
 
     def trim(self, plane: compas.geometry.Plane) -> None:

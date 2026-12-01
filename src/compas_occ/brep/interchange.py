@@ -45,6 +45,10 @@ from compas_occ.conversions.arrays import array2_from_floats2
 from compas_occ.conversions.geometry import frame_to_occ_ax2
 from compas_occ.conversions.geometry import frame_to_occ_ax3
 
+from ._element_attributes import _attach_element_attributes
+from ._element_attributes import _ElementAttributes
+from ._element_attributes import _get_element_attributes
+
 if TYPE_CHECKING:
     from compas.geometry import BrepInterchangeData
 
@@ -332,22 +336,38 @@ def _shell_records(shape, face_index):
     ]
 
 
-def _component_record(shape):
+def _component_record(shape, attributes):
     vertex_index = _shape_index(shape, TopAbs.TopAbs_VERTEX)
-    vertices = [_coordinates(BRep.BRep_Tool.Pnt(TopoDS.topods.Vertex(vertex))) for vertex in _shapes(vertex_index)]
+    native_vertices = list(_shapes(vertex_index))
+    vertices = [_coordinates(BRep.BRep_Tool.Pnt(TopoDS.topods.Vertex(vertex))) for vertex in native_vertices]
     edge_index = _shape_index(shape, TopAbs.TopAbs_EDGE)
     edge_ids = {}
-    edges = []
+    edges, native_edges = [], []
     for native_index, item in enumerate(_shapes(edge_index), 1):
         edge = TopoDS.topods.Edge(item)
-        if not BRep.BRep_Tool.Degenerated(edge):
-            edge_ids[native_index] = len(edges)
-            edges.append(_edge_record(edge, vertex_index, vertices))
+        if BRep.BRep_Tool.Degenerated(edge):
+            if attributes is not None and attributes.has_attributes(edge):
+                raise NotImplementedError("OCC degenerate pole edge attributes have no matching interchange edge.")
+            continue
+        edge_ids[native_index] = len(edges)
+        edges.append(_edge_record(edge, vertex_index, vertices))
+        native_edges.append(edge)
     face_index = _shape_index(shape, TopAbs.TopAbs_FACE)
-    faces = [_face_record(face, vertex_index, edge_index, edge_ids) for face in _shapes(face_index)]
-    if shape.ShapeType() == TopAbs.TopAbs_FACE:
-        return {"kind": "face", "vertices": vertices, "edges": edges, "faces": faces}
-    return {"kind": "solid", "vertices": vertices, "edges": edges, "faces": faces, "shells": _shell_records(shape, face_index)}
+    native_faces = list(_shapes(face_index))
+    faces = [_face_record(face, vertex_index, edge_index, edge_ids) for face in native_faces]
+    face_only = shape.ShapeType() == TopAbs.TopAbs_FACE
+    record = {"kind": "face" if face_only else "solid", "vertices": vertices, "edges": edges, "faces": faces}
+    if not face_only:
+        record["shells"] = _shell_records(shape, face_index)
+    if attributes is not None:
+        tables = {}
+        for domain, elements in (("vertices", native_vertices), ("edges", native_edges), ("faces", native_faces)):
+            records = attributes.export(elements)
+            if records:
+                tables[domain] = records
+        if tables:
+            record["element_data"] = tables
+    return record
 
 
 def write_brep(native: object, *, units: str) -> "BrepInterchangeData":
@@ -376,13 +396,14 @@ def write_brep(native: object, *, units: str) -> "BrepInterchangeData":
         _TOLERANCE,
         *(BRep.BRep_Tool.MaxTolerance(native, cast(TopAbs.TopAbs_ShapeEnum, kind)) for kind in (TopAbs.TopAbs_VERTEX, TopAbs.TopAbs_EDGE, TopAbs.TopAbs_FACE)),
     )
+    attributes = _get_element_attributes(native)
     data = {
         "schema": "compas.brep.interchange",
         "version": 1,
         "kind": label,
         "units": units,
         "tolerances": {"model": model_tolerance, "uv": _TOLERANCE},
-        "components": [_component_record(shape) for shape in solids],
+        "components": [_component_record(shape, attributes) for shape in solids],
     }
     # The Core entry point checks the full record structure on return.
     return cast("BrepInterchangeData", data)
@@ -595,7 +616,7 @@ def _make_solid(builder, faces, shell_records):
     return solid
 
 
-def _make_component(builder, record, tolerances):
+def _make_component(builder, record, tolerances, attributes):
     tolerance = tolerances["model"]
     vertices = []
     for point in record["vertices"]:
@@ -617,6 +638,10 @@ def _make_component(builder, record, tolerances):
     for edge in native_edges:
         builder.SameRange(edge, True)
         builder.SameParameter(edge, True)
+    if attributes is not None:
+        tables = record.get("element_data", {})
+        for domain, elements in (("vertices", vertices), ("edges", native_edges), ("faces", faces)):
+            attributes.restore(elements, tables.get(domain, ()))
     if record["kind"] == "solid":
         return _make_solid(builder, faces, record["shells"])
     (face,) = faces
@@ -628,8 +653,9 @@ def read_brep(data: "BrepInterchangeData") -> TopoDS.TopoDS_Shape:
     if data["units"] != "mm":
         raise NotImplementedError("The OCC interchange codec currently supports millimetres.")
     builder = BRep.BRep_Builder()
+    attributes = _ElementAttributes() if any(record.get("element_data") for record in data["components"]) else None
     try:
-        parts = [_make_component(builder, component, data["tolerances"]) for component in data["components"]]
+        parts = [_make_component(builder, component, data["tolerances"], attributes) for component in data["components"]]
         if data["kind"] == "compound":
             shape = TopoDS.TopoDS_Compound()
             builder.MakeCompound(shape)
@@ -642,4 +668,6 @@ def read_brep(data: "BrepInterchangeData") -> TopoDS.TopoDS_Shape:
         raise
     except RuntimeError as error:
         raise BrepInvalidError(f"OCC could not reconstruct the boundary representation. {error}") from error
+    if attributes is not None:
+        _attach_element_attributes(shape, attributes)
     return shape

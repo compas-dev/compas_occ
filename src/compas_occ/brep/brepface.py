@@ -47,6 +47,7 @@ from compas_occ.occ import occ_shape_find_edges
 from compas_occ.occ import occ_shape_find_loops
 from compas_occ.occ import occ_shape_find_vertices
 
+from ._element_attributes import _ElementAttributes
 from .brepedge import CurveType
 from .brepedge import OCCBrepEdge
 from .breploop import OCCBrepLoop
@@ -157,13 +158,16 @@ class OCCBrepFace(BrepFace):
         """
         raise NotImplementedError
 
-    def __init__(self, occ_face: TopoDS.TopoDS_Face):
+    def __init__(self, occ_face: TopoDS.TopoDS_Face, *, _attributes: Optional[_ElementAttributes] = None) -> None:
         super().__init__()
         self.precision = 1e-6
         self._surface = None
         self._nurbssurface = None
         self._occ_adaptor = None
         self._occ_face = occ_face
+        self._attributes_owner = _attributes
+        if _attributes is not None:
+            _attributes.bind(self, occ_face)
 
     def __eq__(self, other: object) -> bool:
         return self.is_equal(other)
@@ -324,18 +328,18 @@ class OCCBrepFace(BrepFace):
 
     @property
     def vertices(self) -> list[BrepVertex]:
-        return [OCCBrepVertex(vertex) for vertex in occ_shape_find_vertices(self.occ_face)]
+        return [OCCBrepVertex(vertex, _attributes=self._attributes_owner) for vertex in occ_shape_find_vertices(self.occ_face)]
 
     @property
     def edges(self) -> list[BrepEdge]:
-        return [OCCBrepEdge(edge) for edge in occ_shape_find_edges(self.occ_face)]
+        return [OCCBrepEdge(edge, _attributes=self._attributes_owner) for edge in occ_shape_find_edges(self.occ_face)]
 
     @property
     def loops(self) -> list[BrepLoop]:
         outerloop = self.outerloop
         loops: list[BrepLoop] = [outerloop]
         for wire in occ_shape_find_loops(self.occ_face):
-            loop = OCCBrepLoop(wire)
+            loop = OCCBrepLoop(wire, _attributes=self._attributes_owner)
             if not loop.is_same(outerloop):
                 loops.append(loop)
         return loops
@@ -343,7 +347,7 @@ class OCCBrepFace(BrepFace):
     @property
     def outerloop(self) -> OCCBrepLoop:
         wire = BRepTools.breptools.OuterWire(self.occ_face)
-        return OCCBrepLoop(wire)
+        return OCCBrepLoop(wire, _attributes=self._attributes_owner)
 
     @property
     def innerloops(self) -> list[OCCBrepLoop]:
