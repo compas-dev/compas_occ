@@ -1,4 +1,3 @@
-import inspect
 import json
 import subprocess
 import sys
@@ -35,39 +34,27 @@ CURVE_OPERATION_NAMES = [
 ]
 
 
-def _assert_signatures_match(plugin, core):
-    plugin_signature = inspect.signature(plugin)
-    core_signature = inspect.signature(core)
-
-    assert tuple(plugin_signature.parameters) == tuple(core_signature.parameters)
-    for plugin_parameter, core_parameter in zip(plugin_signature.parameters.values(), core_signature.parameters.values()):
-        assert plugin_parameter.kind == core_parameter.kind
-        assert plugin_parameter.default == core_parameter.default
-        assert plugin_parameter.annotation == core_parameter.annotation
-    assert plugin_signature.return_annotation == core_signature.return_annotation
-
-
-def test_curve_from_native_plugin_signature_matches_core_pluggable():
+def test_curve_from_native_plugin_signature_matches_core_pluggable(assert_plugin_signature):
     from compas.geometry.curves.curve import curve_from_native as core_curve_from_native
     from compas_occ.plugins.curves import curve_from_native as plugin_curve_from_native
 
-    _assert_signatures_match(plugin_curve_from_native, core_curve_from_native)
+    assert_plugin_signature(plugin_curve_from_native, core_curve_from_native)
 
 
 @pytest.mark.parametrize("name", CURVE_FACTORY_NAMES)
-def test_nurbscurve_factory_plugin_signature_matches_core_pluggable(name):
+def test_nurbscurve_factory_plugin_signature_matches_core_pluggable(name, assert_plugin_signature):
     from compas.geometry.curves import nurbs_operations
     from compas_occ.plugins import curves
 
-    _assert_signatures_match(getattr(curves, name), getattr(nurbs_operations, name))
+    assert_plugin_signature(getattr(curves, name), getattr(nurbs_operations, name))
 
 
 @pytest.mark.parametrize("name", CURVE_OPERATION_NAMES)
-def test_nurbscurve_operation_plugin_signature_matches_core_pluggable(name):
+def test_nurbscurve_operation_plugin_signature_matches_core_pluggable(name, assert_plugin_signature):
     from compas.geometry.curves import nurbs_operations
     from compas_occ.plugins import curves
 
-    _assert_signatures_match(getattr(curves, name), getattr(nurbs_operations, name))
+    assert_plugin_signature(getattr(curves, name), getattr(nurbs_operations, name))
 
 
 def test_curve_factory_plugin_typing_fixture_has_no_diagnostics():

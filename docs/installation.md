@@ -24,24 +24,25 @@ git clone https://github.com/compas-dev/compas_occ.git
 cd compas_occ
 conda env create -f environment.yml
 conda activate occ-dev
-VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --frozen --extra dev
+VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra dev
 ```
 
-The Conda environment supplies the PythonOCC runtime. Python dependencies are
-resolved by the committed uv lock. This base development environment is
+The Conda environment supplies the PythonOCC runtime. The committed uv lock
+selects the released COMPAS 3 distribution from PyPI. This environment is
 sufficient for the runtime tests, wheel checks, Ruff, and source tooling.
 
 Documentation tools and the optional viewer used by visualization examples are
 installed only for the checks that need them:
 
 ```bash
-VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --frozen --extra dev --extra docs --extra viz
+VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra dev --extra docs --extra viz
 ```
 
 `compas_viewer` is not an OCC runtime or test dependency. The `viz` extra is
 needed only in the documentation environment because the authoritative
-visualization examples are included in its Pyright gate. The direct commands
-are canonical:
+visualization examples are included in its Pyright gate. The Viewer source
+stays pinned until a COMPAS 3-compatible Viewer release is available. Run the
+same checks locally with these commands.
 
 ```bash
 VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync pytest
@@ -53,8 +54,7 @@ VIRTUAL_ENV="$CONDA_PREFIX" uv build
 uvx twine check dist/*
 ```
 
-The existing Invoke tasks remain as thin convenience adapters while shared
-COMPAS automation still consumes them:
+The existing Invoke tasks remain available for local development.
 
 ```bash
 VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync invoke test

@@ -165,5 +165,5 @@ pythonVersion = "3.12"
 typeCheckingMode = "standard"
 
 [tool.uv.sources]
-compas = { git = "https://github.com/compas-dev/compas.git", rev = "097cabc6ac86141ce3b588e7489c594449c2e358" }
-compas-viewer = { git = "https://github.com/compas-dev/compas_viewer.git", rev = "cf5a5195bda840a511319d6b7201978af68c15e3" }
+# Keep the COMPAS 3-compatible Viewer revision until it has a release tag.
+compas-viewer = { git = "https://github.com/compas-dev/compas_viewer.git", rev = "28938a66b6e4e267e117ec1e78738456ad8ab1ad" }

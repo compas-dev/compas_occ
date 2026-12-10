@@ -4,10 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, c3-upgrade]
+    branches: [main]
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash -el {0}
 
 concurrency:
   group: build-${{ github.ref }}
@@ -23,40 +27,32 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.12"]
     steps:
-      - uses: compas-dev/compas-actions/ci@5c64e6e2b576a1232d28fed47d9478ca8eb63b2d # v2 candidate
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@v4.0.1
         with:
           python-version: ${{ matrix.python }}
-          management-tool: conda
-          conda-environment: occ-ci
+          miniforge-version: latest
+          activate-environment: occ-dev
           environment-file: environment.yml
-          invoke-tasks: ""
+          channel-priority: strict
       - name: Synchronize locked Python dependencies
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --frozen --extra dev
+        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra dev
       - name: Verify PythonOCC
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python -c "from OCC.Core.BRep import BRep_Tool"
+        run: python -c "from OCC.Core.BRep import BRep_Tool"
       - name: Test
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync invoke test
+        run: python -m pytest
       - name: Verify typed wheel and installed consumer
         id: candidate
         if: runner.os == 'Linux'
-        shell: bash -el {0}
         run: |
-          mkdir -p "$RUNNER_TEMP/compas-occ-source"
-          mkdir -p "$RUNNER_TEMP/compas-occ-dist"
-          mkdir -p "$RUNNER_TEMP/compas-core-source"
-          mkdir -p "$RUNNER_TEMP/compas-core-dist"
+          mkdir -p "$RUNNER_TEMP/compas-occ-source" "$RUNNER_TEMP/compas-core-dist"
+          compas_version=$(python -c 'from importlib.metadata import version; print(version("compas"))')
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP/compas-core-dist" "compas==$compas_version"
           git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/compas-occ-source"
-          git clone --filter=blob:none --no-checkout https://github.com/compas-dev/compas.git "$RUNNER_TEMP/compas-core-source"
-          git -C "$RUNNER_TEMP/compas-core-source" fetch --depth 1 origin 097cabc6ac86141ce3b588e7489c594449c2e358
-          git -C "$RUNNER_TEMP/compas-core-source" checkout --detach 097cabc6ac86141ce3b588e7489c594449c2e358
-          cd "$RUNNER_TEMP/compas-core-source"
-          VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python -m build --wheel --outdir "$RUNNER_TEMP/compas-core-dist"
           cd "$RUNNER_TEMP/compas-occ-source"
-          VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python -m build --wheel --outdir "$RUNNER_TEMP/compas-occ-dist"
-          VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python .github/scripts/verify_typed_wheel.py --check-consumer --core-wheel "$RUNNER_TEMP"/compas-core-dist/*.whl "$RUNNER_TEMP"/compas-occ-dist/*.whl
+          python -m build --wheel --outdir "$RUNNER_TEMP/compas-occ-dist"
           candidate_wheels=("$RUNNER_TEMP"/compas-occ-dist/*.whl)
           if [[ ${#candidate_wheels[@]} -ne 1 || ! -f "${candidate_wheels[0]}" ]]; then
             echo "::error::Expected exactly one COMPAS OCC candidate wheel"
@@ -66,10 +62,11 @@ jobs:
             echo "::error::COMPAS OCC candidate must be a py3-none-any wheel"
             exit 1
           fi
+          python .github/scripts/verify_typed_wheel.py --check-consumer --core-wheel "$RUNNER_TEMP"/compas-core-dist/*.whl "${candidate_wheels[0]}"
           echo "wheel=${candidate_wheels[0]}" >> "$GITHUB_OUTPUT"
       - name: Upload verified candidate wheel
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: candidate-linux-py312
           path: ${{ steps.candidate.outputs.wheel }}
@@ -79,24 +76,22 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: compas-dev/compas-actions/ci@5c64e6e2b576a1232d28fed47d9478ca8eb63b2d # v2 candidate
+      - uses: actions/checkout@v7.0.1
         with:
-          python-version: "3.12"
-          management-tool: conda
-          conda-environment: occ-quality
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@v4.0.1
+        with:
+          miniforge-version: latest
+          activate-environment: occ-dev
           environment-file: environment.yml
-          invoke-tasks: ""
+          channel-priority: strict
       - name: Synchronize locked quality dependencies
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --frozen --extra dev
+        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra dev
       - name: Verify PythonOCC
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync python -c "from OCC.Core.BRep import BRep_Tool"
+        run: python -c "from OCC.Core.BRep import BRep_Tool"
       - name: Lint and format
-        shell: bash -el {0}
         run: |
-          VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync ruff check .
-          VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync ruff format --check .
+          python -m ruff check .
+          python -m ruff format --check .
       - name: Type check source
-        shell: bash -el {0}
-        run: VIRTUAL_ENV="$CONDA_PREFIX" uv run --active --no-sync pyright src/compas_occ
+        run: python -m pyright src/compas_occ

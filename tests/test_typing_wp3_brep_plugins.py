@@ -1,4 +1,3 @@
-import inspect
 import json
 import subprocess
 import sys
@@ -15,7 +14,7 @@ from compas_occ.plugins import brep as occ_brep
 ROOT = Path(__file__).parents[1]
 
 
-def test_registered_brep_plugin_signatures_match_core_contracts():
+def test_registered_brep_plugin_signatures_match_core_contracts(assert_plugin_signature):
     registered = {
         name: function
         for name, function in vars(occ_brep).items()
@@ -24,7 +23,7 @@ def test_registered_brep_plugin_signatures_match_core_contracts():
 
     assert len(registered) == 61
     for name, function in registered.items():
-        assert inspect.signature(function) == inspect.signature(getattr(core_brep, name)), name
+        assert_plugin_signature(function, getattr(core_brep, name))
 
 
 def test_brep_plugin_typing_fixture_has_no_diagnostics():

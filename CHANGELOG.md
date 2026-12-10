@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-* Modernized the development, documentation, packaging, and release workflows around locked `uv` environments and immutable shared-action revisions.
+* Updated the `main` workflows to use the released COMPAS 3 package, locked `uv` environments, and COMPAS Actions v2.
 * Separated native build checks from documentation/example checks so the optional Viewer is installed only in the documentation workflow.
 * Adopted SPDX/PEP 639 license metadata for built distributions.
 * Adopted `to_tessellation` with explicit linear and angular deflection keywords for trimmed BRep tessellation, with degree-to-radian conversion at the OCC boundary.

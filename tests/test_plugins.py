@@ -1,5 +1,4 @@
 from importlib.metadata import EntryPoint
-import inspect
 import sys
 
 import pytest
@@ -53,19 +52,11 @@ def test_entry_point_exposes_factory_plugins():
 
 
 @pytest.mark.parametrize("name", INTERSECTION_PLUGIN_NAMES)
-def test_intersection_plugin_signature_matches_core_pluggable(name):
+def test_intersection_plugin_signature_matches_core_pluggable(name, assert_plugin_signature):
     from compas.geometry import intersections as core_intersections
     from compas_occ.plugins import intersections as occ_intersections
 
-    core_signature = inspect.signature(getattr(core_intersections, name))
-    plugin_signature = inspect.signature(getattr(occ_intersections, name))
-
-    assert tuple(plugin_signature.parameters) == tuple(core_signature.parameters)
-    for plugin_parameter, core_parameter in zip(plugin_signature.parameters.values(), core_signature.parameters.values()):
-        assert plugin_parameter.kind == core_parameter.kind
-        assert plugin_parameter.default == core_parameter.default
-        assert plugin_parameter.annotation == core_parameter.annotation
-    assert plugin_signature.return_annotation == core_signature.return_annotation
+    assert_plugin_signature(getattr(occ_intersections, name), getattr(core_intersections, name))
 
 
 def test_brep_plugins_use_stable_wrapper():

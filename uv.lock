@@ -206,13 +206,18 @@ wheels = [
 [[package]]
 name = "compas"
 version = "3.0.0"
-source = { git = "https://github.com/compas-dev/compas.git?rev=097cabc6ac86141ce3b588e7489c594449c2e358#097cabc6ac86141ce3b588e7489c594449c2e358" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mapbox-earcut" },
     { name = "networkx" },
     { name = "numpy" },
     { name = "scipy" },
     { name = "shapely" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a3/b2/39a55c2ebb32320bb9ebaed8fe588563b57135c6540ac927b3345b67286a/compas-3.0.0.tar.gz", hash = "sha256:f3dafa227c449f5fa469b75a1a821fc79dc5261d57ca1d0f95f6a96df3989f78", size = 563131, upload-time = "2026-12-09T12:32:22.933Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/ab/7198caf0594c2b6e6b3c5374a5aea0c2a73867e022d9d59435afecbdd0ef/compas-3.0.0-py3-none-any.whl", hash = "sha256:7e9f44a0df844776f976f37ac3e0ef79f32cc6a01706cc7d38d1966dba8c6908", size = 704432, upload-time = "2026-12-09T12:32:21.085Z" },
 ]
 
 [[package]]
@@ -272,9 +277,9 @@ viz = [
 requires-dist = [
     { name = "build", marker = "extra == 'dev'" },
     { name = "bump-my-version", marker = "extra == 'dev'" },
-    { name = "compas", git = "https://github.com/compas-dev/compas.git?rev=097cabc6ac86141ce3b588e7489c594449c2e358" },
+    { name = "compas", specifier = ">=3.0.0,<4" },
     { name = "compas-invocations2", marker = "extra == 'dev'" },
-    { name = "compas-viewer", marker = "extra == 'viz'", git = "https://github.com/compas-dev/compas_viewer.git?rev=cf5a5195bda840a511319d6b7201978af68c15e3" },
+    { name = "compas-viewer", marker = "extra == 'viz'", git = "https://github.com/compas-dev/compas_viewer.git?rev=28938a66b6e4e267e117ec1e78738456ad8ab1ad" },
     { name = "invoke", marker = "extra == 'dev'", specifier = ">=0.14" },
     { name = "markdown-callouts", marker = "extra == 'docs'", specifier = ">=0.4" },
     { name = "markdown-exec", marker = "extra == 'docs'", specifier = ">=1.8" },
@@ -302,7 +307,7 @@ provides-extras = ["dev", "docs", "viz"]
 [[package]]
 name = "compas-viewer"
 version = "2.0.2"
-source = { git = "https://github.com/compas-dev/compas_viewer.git?rev=cf5a5195bda840a511319d6b7201978af68c15e3#cf5a5195bda840a511319d6b7201978af68c15e3" }
+source = { git = "https://github.com/compas-dev/compas_viewer.git?rev=28938a66b6e4e267e117ec1e78738456ad8ab1ad#28938a66b6e4e267e117ec1e78738456ad8ab1ad" }
 dependencies = [
     { name = "compas" },
     { name = "freetype-py" },

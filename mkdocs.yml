@@ -1,5 +1,5 @@
 site_name: COMPAS OCC
-site_url: https://github.com/compas-dev/compas_occ/
+site_url: https://compas.dev/compas_occ/
 
 repo_name: compas-dev/compas_occ
 repo_url: https://github.com/compas-dev/compas_occ/
@@ -7,7 +7,7 @@ repo_url: https://github.com/compas-dev/compas_occ/
 copyright: Copyright &copy; ETH Zurich - Block Research Group
 
 extra:
-  homepage: https://compas-dev.github.io/compas_occ/
+  homepage: https://compas.dev/compas_occ/
   version:
     provider: mike
 
@@ -80,6 +80,8 @@ markdown_extensions:
 
 plugins:
   - search
+  - mike:
+      alias_type: redirect
   - mkdocstrings:
       default_handler: python
       handlers:
@@ -194,7 +196,7 @@ nav:
           - OCCBrep: api/compas_occ.brep.OCCBrep.md
       - Conversions: api/compas_occ.conversions.md
   - Other:
-      - Candidate Artifacts: release.md
+      - Releases: release.md
       - License: license.md
       - Acknowledgements: acknowledgements.md
       - changelog.md

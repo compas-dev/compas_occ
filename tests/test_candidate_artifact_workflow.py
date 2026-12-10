@@ -19,9 +19,8 @@ def test_build_uploads_one_verified_candidate_wheel() -> None:
     assert "retention-days: 7" in workflow
 
 
-def test_candidate_upload_uses_an_immutable_action() -> None:
+def test_candidate_upload_uses_the_action_release_tag() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
-    assert "uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1" in workflow
+    assert "uses: actions/upload-artifact@v7.0.1" in workflow
     assert workflow.count("uses: actions/upload-artifact@") == 1
-    assert "uses: actions/upload-artifact@v" not in workflow
