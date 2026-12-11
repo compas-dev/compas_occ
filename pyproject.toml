@@ -15,20 +15,19 @@ authors = [
     { name = "Lotte Aldinger", email = "aldinger@arch.ethz.ch" },
     { name = "Chen Kasirer", email = "kasirer@arch.ethz.ch" },
 ]
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Topic :: Scientific/Engineering",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
-dependencies = ["compas"]
+dependencies = ["compas>=3.0.0,<4"]
 
 [project.optional-dependencies]
 dev = [
@@ -36,6 +35,7 @@ dev = [
     "bump-my-version",
     "compas_invocations2",
     "invoke >=0.14",
+    "pyright==1.1.414",
     "pytest",
     "ruff",
     "twine",
@@ -64,6 +64,12 @@ viz = ["compas_viewer"]
 Homepage = "https://compas-dev.github.io/compas_occ"
 Repository = "https://github.com/compas-dev/compas_occ"
 
+[project.entry-points."compas.plugins"]
+compas_occ_brep = "compas_occ.plugins.brep"
+compas_occ_curves = "compas_occ.plugins.curves"
+compas_occ_intersections = "compas_occ.plugins.intersections"
+compas_occ_surfaces = "compas_occ.plugins.surfaces"
+
 # ============================================================================
 # setuptools config
 # ============================================================================
@@ -80,6 +86,7 @@ version = { attr = "compas_occ.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
+compas_occ = ["py.typed"]
 
 # ============================================================================
 # replace pytest.ini
@@ -89,7 +96,7 @@ where = ["src"]
 minversion = "6.0"
 testpaths = ["tests", "src/compas_occ"]
 python_files = ["test_*.py", "*_test.py", "test.py"]
-addopts = ["-ra", "--strict-markers", "--doctest-glob=*.rst", "--tb=short"]
+addopts = ["-ra", "--strict-markers", "--tb=short"]
 doctest_optionflags = [
     "NORMALIZE_WHITESPACE",
     "IGNORE_EXCEPTION_DETAIL",
@@ -125,7 +132,10 @@ replace = "[{new_version}] {now:%Y-%m-%d}"
 [tool.ruff]
 line-length = 179
 indent-width = 4
-target-version = "py39"
+target-version = "py312"
+extend-include = ["docs/examples/**/*.py"]
+# Ruff rewrites MkDocs `---8<---` snippet directives as Python operators.
+extend-exclude = ["docs/examples/**/*.md", "docs/tutorial.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
@@ -148,3 +158,12 @@ max-doc-length = 179
 [tool.ruff.format]
 docstring-code-format = true
 docstring-code-line-length = "dynamic"
+
+[tool.pyright]
+include = ["src/compas_occ", "docs/examples"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
+[tool.uv.sources]
+# Keep the COMPAS 3-compatible Viewer revision until it has a release tag.
+compas-viewer = { git = "https://github.com/compas-dev/compas_viewer.git", rev = "28938a66b6e4e267e117ec1e78738456ad8ab1ad" }

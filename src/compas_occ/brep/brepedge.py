@@ -1,11 +1,15 @@
+from typing import Literal
 from typing import Optional
+from typing import Protocol
+from typing import cast
 
 from OCC.Core import BRepAdaptor
 from OCC.Core import BRepAlgo
 from OCC.Core import BRepBuilderAPI
 from OCC.Core import BRepGProp
+from OCC.Core import BRepLib
+from OCC.Core import Geom
 from OCC.Core import GProp
-from OCC.Core import TopAbs
 from OCC.Core import TopExp
 from OCC.Core import TopoDS
 
@@ -13,14 +17,15 @@ import compas.geometry
 import compas_occ.conversions
 from compas.geometry import Bezier
 from compas.geometry import BrepEdge
+from compas.geometry import BrepVertex
 from compas.geometry import Circle
 from compas.geometry import Ellipse
 from compas.geometry import Hyperbola
 from compas.geometry import Line
+from compas.geometry import LineCurve
 from compas.geometry import NurbsCurve
 from compas.geometry import Parabola
 from compas.geometry import Point
-from compas_occ.brep import OCCBrepVertex
 from compas_occ.conversions import bezier_to_compas
 from compas_occ.conversions import bspline_to_compas
 from compas_occ.conversions import circle_to_compas
@@ -33,6 +38,10 @@ from compas_occ.conversions import point_to_occ
 from compas_occ.geometry import OCCCurve
 from compas_occ.geometry import OCCCurve2d
 from compas_occ.geometry import OCCSurface
+from compas_occ.occ import occ_shape_find_vertices
+
+from ._element_attributes import _ElementAttributes
+from .brepvertex import OCCBrepVertex
 
 
 class CurveType:
@@ -45,6 +54,11 @@ class CurveType:
     BSPLINE = 6
     OTHER = 7
     CURVE2D = 8
+
+
+class _NativeCurve(Protocol):
+    @property
+    def native_curve(self) -> Geom.Geom_Curve: ...
 
 
 class OCCBrepEdge(BrepEdge):
@@ -96,16 +110,19 @@ class OCCBrepEdge(BrepEdge):
     def __from_data__(cls, data: dict) -> "OCCBrepEdge":
         raise NotImplementedError
 
-    def __init__(self, occ_edge: TopoDS.TopoDS_Edge) -> None:
+    def __init__(self, occ_edge: TopoDS.TopoDS_Edge, *, _attributes: Optional[_ElementAttributes] = None) -> None:
         super().__init__()
         self._occ_adaptor = None
         self._occ_edge = occ_edge
         self.is_2d = False
+        self._attributes_owner = _attributes
+        if _attributes is not None:
+            _attributes.bind(self, occ_edge)
 
-    def __eq__(self, other: "OCCBrepEdge") -> bool:
+    def __eq__(self, other: object) -> bool:
         return self.is_equal(other)
 
-    def is_same(self, other: "OCCBrepEdge") -> bool:
+    def is_same(self, other: object) -> bool:
         """Check if this edge is the same as another edge.
 
         Two edges are the same if they have the same location.
@@ -125,7 +142,7 @@ class OCCBrepEdge(BrepEdge):
             return False
         return self.occ_edge.IsSame(other.occ_edge)
 
-    def is_equal(self, other: "OCCBrepEdge") -> bool:
+    def is_equal(self, other: object) -> bool:
         """Check if this edge is equal to another edge.
 
         Two edges are equal if they have the same location and orientation.
@@ -157,6 +174,10 @@ class OCCBrepEdge(BrepEdge):
     def occ_edge(self) -> TopoDS.TopoDS_Edge:
         return self._occ_edge
 
+    @property
+    def native_edge(self) -> TopoDS.TopoDS_Edge:
+        return self._occ_edge
+
     @occ_edge.setter
     def occ_edge(self, edge: TopoDS.TopoDS_Edge) -> None:
         self._occ_adaptor = None
@@ -171,8 +192,8 @@ class OCCBrepEdge(BrepEdge):
         return self._occ_adaptor
 
     @property
-    def orientation(self) -> TopAbs.TopAbs_Orientation:
-        return self.occ_edge.Orientation()
+    def orientation(self) -> Literal[0, 1, 2, 3]:
+        return cast(Literal[0, 1, 2, 3], self.occ_edge.Orientation())
 
     @property
     def curve(self) -> compas.geometry.Curve:
@@ -181,7 +202,7 @@ class OCCBrepEdge(BrepEdge):
             ctype2 = curve2.GetType()
 
             if ctype2 == CurveType.LINE:
-                return compas_occ.conversions.line2d_to_compas(curve2.Line())
+                return LineCurve.from_line(compas_occ.conversions.line2d_to_compas(curve2.Line()))
             if ctype2 == CurveType.CIRCLE:
                 return compas_occ.conversions.circle2d_to_compas(curve2.Circle())
             if ctype2 == CurveType.ELLIPSE:
@@ -193,7 +214,7 @@ class OCCBrepEdge(BrepEdge):
 
         else:
             if self.is_line:
-                return self.to_line()
+                return LineCurve.from_line(self.to_line())
             if self.is_circle:
                 return self.to_circle()
             if self.is_ellipse:
@@ -214,8 +235,8 @@ class OCCBrepEdge(BrepEdge):
     # ==============================================================================
 
     @property
-    def type(self) -> int:
-        return self.occ_adaptor.GetType()
+    def type(self) -> Literal[0, 1, 2, 3, 4, 5, 6, 7, 8]:
+        return cast(Literal[0, 1, 2, 3, 4, 5, 6, 7, 8], self.occ_adaptor.GetType())
 
     @property
     def is_curve2d(self) -> bool:
@@ -258,22 +279,16 @@ class OCCBrepEdge(BrepEdge):
         return BRepAlgo.brepalgo.IsValid(self.occ_edge)
 
     @property
-    def vertices(self) -> list[OCCBrepVertex]:
-        vertices = []
-        explorer = TopExp.TopExp_Explorer(self.occ_edge, TopAbs.TopAbs_VERTEX)  # type: ignore
-        while explorer.More():
-            vertex = explorer.Current()
-            vertices.append(OCCBrepVertex(vertex))  # type: ignore
-            explorer.Next()
-        return vertices
+    def vertices(self) -> list[BrepVertex]:
+        return [OCCBrepVertex(vertex, _attributes=self._attributes_owner) for vertex in occ_shape_find_vertices(self.occ_edge)]
 
     @property
     def first_vertex(self) -> OCCBrepVertex:
-        return OCCBrepVertex(TopExp.topexp.FirstVertex(self.occ_edge))
+        return OCCBrepVertex(TopExp.topexp.FirstVertex(self.occ_edge, True), _attributes=self._attributes_owner)
 
     @property
     def last_vertex(self) -> OCCBrepVertex:
-        return OCCBrepVertex(TopExp.topexp.LastVertex(self.occ_edge))
+        return OCCBrepVertex(TopExp.topexp.LastVertex(self.occ_edge, True), _attributes=self._attributes_owner)
 
     @property
     def length(self) -> float:
@@ -439,7 +454,7 @@ class OCCBrepEdge(BrepEdge):
     @classmethod
     def from_curve(
         cls,
-        curve: OCCCurve,
+        curve: compas.geometry.Curve,
         params: Optional[tuple[float, float]] = None,
         points: Optional[tuple[Point, Point]] = None,
         vertices: Optional[tuple[OCCBrepVertex, OCCBrepVertex]] = None,
@@ -463,33 +478,34 @@ class OCCBrepEdge(BrepEdge):
             The constructed edge.
 
         """
+        native_curve = cast(_NativeCurve, curve).native_curve
         if points:
             p1 = point_to_occ(points[0])
             p2 = point_to_occ(points[1])
             if params:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve, p1, p2, *params)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve, p1, p2, *params)
             else:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve, p1, p2)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve, p1, p2)
         elif vertices:
             v1 = vertices[0].occ_vertex
             v2 = vertices[1].occ_vertex
             if params:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve, v1, v2, *params)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve, v1, v2, *params)
             else:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve, v1, v2)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve, v1, v2)
         else:
             if params:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve, *params)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve, *params)
             else:
-                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve.occ_curve)
+                builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(native_curve)
 
         return cls(builder.Edge())
 
     @classmethod
     def from_curve_and_surface(
         cls,
-        curve: OCCCurve,
-        surface: OCCSurface,
+        curve: compas.geometry.Curve,
+        surface: compas.geometry.Surface,
         params: Optional[tuple[float, float]] = None,
         points: Optional[tuple[Point, Point]] = None,
         vertices: Optional[tuple[OCCBrepVertex, OCCBrepVertex]] = None,
@@ -517,6 +533,18 @@ class OCCBrepEdge(BrepEdge):
             The constructed edge.
 
         """
+        if not isinstance(curve, OCCCurve):
+            native_curve = getattr(curve, "native_curve", None)
+            if native_curve is None:
+                raise TypeError("The curve should expose OCC geometry through native_curve.")
+            curve = OCCCurve.from_native(native_curve)
+
+        if not isinstance(surface, OCCSurface):
+            native_surface = getattr(surface, "native_surface", None)
+            if native_surface is None:
+                raise TypeError("The surface should expose OCC geometry through native_surface.")
+            surface = OCCSurface.from_native(native_surface)
+
         curve2d = curve.projected(surface).embedded(surface)
         return cls.from_curve2d_and_surface(curve2d, surface, params=params, points=points, vertices=vertices)
 
@@ -570,7 +598,10 @@ class OCCBrepEdge(BrepEdge):
             else:
                 builder = BRepBuilderAPI.BRepBuilderAPI_MakeEdge(curve2d.occ_curve, surface.occ_surface)
 
-        return cls(builder.Edge())
+        edge = builder.Edge()
+        BRepLib.breplib.BuildCurves3d(edge)
+        BRepLib.breplib.SameParameter(edge)
+        return cls(edge)
 
     # ==============================================================================
     # Conversions

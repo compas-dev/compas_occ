@@ -1,23 +1,103 @@
-name: Release
+name: release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  Release:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      is-release: ${{ steps.release.outputs.is-release }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: release
+        uses: compas-dev/compas-actions/release-check@v2
+
+  package:
+    needs: detect
+    if: needs.detect.outputs.is-release == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: compas-dev/compas-actions/prepare-release@v2
         with:
-          tag_name: ${{ github.ref }}
-          release_name: Release ${{ github.ref }}
-          draft: false
-          prerelease: false
+          python-version: "3.12"
+          import-modules: compas_occ
+          distribution-artifact-name: python-package-distributions
 
+  publish:
+    needs: [detect, package]
+    if: needs.detect.outputs.is-release == 'true'
+    environment: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: python-package-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@v1.14.2
+        with:
+          packages-dir: dist
+
+  github-release:
+    needs: [detect, package, publish]
+    if: needs.detect.outputs.is-release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: compas-dev/compas-actions/github-release@v2
+        with:
+          github-token: ${{ github.token }}
+          tag-name: ${{ needs.detect.outputs.tag }}
+          target: ${{ github.sha }}
+          release-name-prefix: COMPAS OCC
+          distribution-artifact-name: python-package-distributions
+
+  docs:
+    needs: [detect, publish]
+    if: needs.detect.outputs.is-release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@v4.0.1
+        with:
+          miniforge-version: latest
+          activate-environment: occ-dev
+          environment-file: environment.yml
+          channel-priority: strict
+      - name: Synchronize locked documentation dependencies
+        shell: bash -el {0}
+        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra docs
+      - name: Build documentation strictly
+        shell: bash -el {0}
+        run: python -m mkdocs build --strict
+      - uses: compas-dev/compas-actions/docs@v2
+        with:
+          setup-project: "false"
+          prepared-conda-environment: occ-dev
+          deploy: "true"
+          github-token: ${{ github.token }}
+          alias: latest
+          version: ${{ needs.detect.outputs.version }}
+      # A push from GITHUB_TOKEN does not trigger a branch-based Pages build.
+      - name: Request the GitHub Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/${GITHUB_REPOSITORY}/pages/builds"

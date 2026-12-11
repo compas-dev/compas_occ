@@ -1,5 +1,10 @@
+import os
+from typing import Literal
 from typing import Optional
+from typing import Self
 from typing import Union
+from typing import cast
+from typing import overload
 
 from OCC.Core.Bnd import Bnd_Box
 from OCC.Core.Bnd import Bnd_OBB
@@ -14,21 +19,24 @@ from OCC.Core.GeomAPI import GeomAPI_IntCS
 from OCC.Core.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCC.Core.GeomLProp import GeomLProp_SLProps
 from OCC.Core.gp import gp_Pnt
-from OCC.Core.gp import gp_Trsf
 from OCC.Core.gp import gp_Vec
 from OCC.Core.TopoDS import TopoDS_Face
 from OCC.Core.TopoDS import TopoDS_Shape
 from OCC.Core.TopoDS import topods
 
-from compas.datastructures import Mesh
+from compas.data import Data
 from compas.geometry import Box
+from compas.geometry import Curve
 from compas.geometry import Frame
 from compas.geometry import Line
 from compas.geometry import Point
 from compas.geometry import Surface
-from compas.geometry import Transformation
 from compas.geometry import Vector
+from compas.geometry._typing import TransformationType
+from compas.typing import FilePath
+from compas.typing import PointLike
 from compas_occ.conversions import ax3_to_compas
+from compas_occ.conversions import compas_transformation_to_trsf
 from compas_occ.conversions import direction_to_compas
 from compas_occ.conversions import line_to_occ
 from compas_occ.conversions import point_to_compas
@@ -140,12 +148,12 @@ class OCCSurface(Surface):
         return cls.from_native(srf)
 
     @classmethod
-    def from_native(cls, native_surface: Geom_Surface) -> "OCCSurface":
+    def from_native(cls, surface: object) -> Self:
         """Construct a surface from an existing OCC Surface.
 
         Parameters
         ----------
-        native_surface
+        surface
             An OCC surface.
 
         Returns
@@ -154,7 +162,7 @@ class OCCSurface(Surface):
             The constructed surface.
 
         """
-        return cls(native_surface)
+        return cls(cast(Geom_Surface, surface))
 
     @classmethod
     def from_occ(cls, native_surface: Geom_Surface) -> "OCCSurface":
@@ -182,7 +190,7 @@ class OCCSurface(Surface):
     # Conversions
     # ==============================================================================
 
-    def to_step(self, filepath: str, schema: str = "AP203") -> None:
+    def to_step(self, filepath: FilePath, schema: str = "AP203") -> None:
         """Write the surface geometry to a STP file.
 
         Parameters
@@ -200,41 +208,21 @@ class OCCSurface(Surface):
         from OCC.Core.IFSelect import IFSelect_RetDone
         from OCC.Core.Interface import Interface_Static
         from OCC.Core.STEPControl import STEPControl_AsIs
+        from OCC.Core.STEPControl import STEPControl_StepModelType
         from OCC.Core.STEPControl import STEPControl_Writer
 
         step_writer = STEPControl_Writer()
         Interface_Static.SetCVal("write.step.schema", schema)
-        step_writer.Transfer(self.occ_face, STEPControl_AsIs)  # type: ignore
-        status = step_writer.Write(filepath)
+        step_writer.Transfer(self.occ_face, STEPControl_StepModelType(STEPControl_AsIs))
+        status = step_writer.Write(os.fspath(filepath))
         if status != IFSelect_RetDone:
             raise AssertionError("Operation failed.")
-
-    def to_tesselation(self) -> Mesh:
-        """Convert the surface to a triangle mesh.
-
-        Returns
-        -------
-        Mesh
-            The tesselated surface as a triangle mesh.
-
-        """
-        from OCC.Core.Tesselator import ShapeTesselator
-
-        tess = ShapeTesselator(self.occ_shape)
-        tess.Compute()
-        vertices = []
-        triangles = []
-        for i in range(tess.ObjGetVertexCount()):
-            vertices.append(tess.GetVertex(i))
-        for i in range(tess.ObjGetTriangleCount()):
-            triangles.append(tess.GetTriangleIndex(i))
-        return Mesh.from_vertices_and_faces(vertices, triangles)
 
     # ==============================================================================
     # Methods
     # ==============================================================================
 
-    def copy(self) -> "OCCSurface":
+    def copy(self, cls: type[Data] | None = None, copy_guid: bool = False) -> Self:
         """Make an independent copy of the current surface.
 
         Returns
@@ -242,26 +230,31 @@ class OCCSurface(Surface):
         OCCSurface
 
         """
-        cls = type(self)
+        surface_cls = cast(type[OCCSurface], cls or type(self))
         native_surface = self.native_surface.Copy()
-        return cls.from_native(native_surface)  # type: ignore
+        surface = surface_cls.from_native(native_surface)
+        if self._name is not None:
+            surface._name = self.name
+        if copy_guid:
+            surface._guid = self.guid
+        return cast(Self, surface)
 
-    def transform(self, T: Transformation) -> None:
+    def transform(self, transformation: TransformationType) -> None:
         """Transform this surface.
 
         Parameters
         ----------
-        T
-            A transformation.
+        transformation
+            A transformation or a nested transformation matrix.
 
-        Returns
-        -------
-        None
+        Raises
+        ------
+        ValueError
+            If the transformation contains shear, nonuniform scaling, or a
+            projective component that Open CASCADE cannot represent.
 
         """
-        _T = gp_Trsf()
-        _T.SetValues(*T.list[:12])
-        self.native_surface.Transform(_T)
+        self.native_surface.Transform(compas_transformation_to_trsf(transformation))
 
     def isocurve_u(self, u: float) -> OCCCurve:
         """Compute the isoparametric curve at parameter u.
@@ -295,7 +288,7 @@ class OCCSurface(Surface):
         occ_curve = self.native_surface.VIso(v)
         return OCCCurve.from_native(occ_curve)
 
-    def boundary(self) -> list[OCCCurve]:
+    def boundary(self) -> list[Union[Curve, Line]]:
         """Compute the boundary curves of the surface.
 
         Returns
@@ -312,7 +305,7 @@ class OCCSurface(Surface):
         ]
         curves[-2].reverse()
         curves[-1].reverse()
-        return curves
+        return cast(list[Union[Curve, Line]], curves)
 
     def point_at(self, u: float, v: float) -> Point:
         """Compute a point on the surface.
@@ -348,6 +341,25 @@ class OCCSurface(Surface):
         props = GeomLProp_SLProps(self.native_surface, u, v, 2, 1e-6)
         normal = props.Normal()
         return direction_to_compas(normal)
+
+    def normal_at(self, u: float, v: float) -> Vector:
+        """Compute the unit normal at surface parameters U and V.
+
+        Parameters
+        ----------
+        u
+            The U parameter.
+        v
+            The V parameter.
+
+        Returns
+        -------
+        Vector
+            The unit surface normal.
+
+        """
+        props = GeomLProp_SLProps(self.native_surface, u, v, 1, 1e-6)
+        return direction_to_compas(props.Normal())
 
     def gaussian_curvature_at(self, u: float, v: float) -> float:
         """Compute the Gaussian curvature at a point on the surface.
@@ -410,27 +422,11 @@ class OCCSurface(Surface):
             vector_to_compas(vvec),
         )
 
-    def aabb(self, precision: float = 0.0, optimal: bool = False) -> Box:
-        """Compute the axis aligned bounding box of the surface.
-
-        Parameters
-        ----------
-        precision
-            The precision for the bounding box computation.
-        optimal
-            Whether to compute an optimal bounding box.
-
-        Returns
-        -------
-        Box
-
-        """
+    @property
+    def aabb(self) -> Box:
+        """Compute the axis aligned bounding box of the surface."""
         box = Bnd_Box()
-        if optimal:
-            add = BndLib_AddSurface.AddOptimal
-        else:
-            add = BndLib_AddSurface.Add
-        add(GeomAdaptor_Surface(self.native_surface), precision, box)
+        BndLib_AddSurface.Add(GeomAdaptor_Surface(self.native_surface), 0.0, box)
         return Box.from_diagonal(
             (
                 point_to_compas(box.CornerMin()),
@@ -438,11 +434,21 @@ class OCCSurface(Surface):
             )
         )
 
+    @overload
+    def closest_point(self, point: PointLike, return_parameters: Literal[False] = False) -> Optional[Point]: ...
+
+    @overload
     def closest_point(
         self,
-        point: Point,
+        point: PointLike,
+        return_parameters: Literal[True],
+    ) -> Optional[tuple[Point, tuple[float, float]]]: ...
+
+    def closest_point(
+        self,
+        point: PointLike,
         return_parameters: bool = False,
-    ) -> Union[Point, tuple[Point, tuple[float, float]]]:
+    ) -> Optional[Union[Point, tuple[Point, tuple[float, float]]]]:
         """Compute the closest point on the curve to a given point.
 
         Parameters
@@ -454,27 +460,27 @@ class OCCSurface(Surface):
 
         Returns
         -------
-        Point | tuple[Point, tuple[float, float]]
+        Point | tuple[Point, tuple[float, float]] | None
             If `return_parameters` is False, the nearest point on the surface.
             If `return_parameters` is True, the UV parameters in addition to the nearest point on the surface.
+            If the projection fails, `None`.
 
         """
         projector = GeomAPI_ProjectPointOnSurf(
-            point_to_occ(point),
+            point_to_occ(cast(Point, point)),
             self.native_surface,
         )
+        if projector.NbPoints() == 0:
+            return None
         point = point_to_compas(projector.NearestPoint())
         if not return_parameters:
             return point
-        return point, projector.LowerDistanceParameters()
+        u, v = projector.LowerDistanceParameters()
+        return point, (u, v)
 
-    def obb(self, precision: float = 0.0) -> Box:
+    @property
+    def obb(self) -> Box:
         """Compute the oriented bounding box of the surface.
-
-        Parameters
-        ----------
-        precision
-            The precision for the bounding box computation.
 
         Returns
         -------

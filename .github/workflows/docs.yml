@@ -1,29 +1,43 @@
 name: docs
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  pull_request:
+    branches: [main]
+
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash -el {0}
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  deploy:
+  docs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure Git Credentials
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@v4.0.1
+        with:
+          miniforge-version: latest
+          activate-environment: occ-dev
+          environment-file: environment.yml
+          channel-priority: strict
+      - name: Synchronize locked documentation dependencies
+        run: VIRTUAL_ENV="$CONDA_PREFIX" uv sync --active --inexact --locked --extra dev --extra docs --extra viz
+      - name: Check documentation examples
         run: |
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-      - uses: actions/setup-python@v5
+          python -m ruff check docs/examples
+          python -m ruff format --check docs/examples
+          python -m pyright docs/examples
+      - uses: compas-dev/compas-actions/docs@v2
         with:
-          python-version: 3.x
-      - run: echo "cache_id=$(date --utc '+%V')" >> $GITHUB_ENV
-      - uses: actions/cache@v4
-        with:
-          key: mkdocs-material-${{ env.cache_id }}
-          path: ~/.cache
-          restore-keys: |
-            mkdocs-material-
-      - run: pip install .[dev,docs]
-      - run: pip install mkdocs-material
-      - run: mkdocs gh-deploy --force
+          setup-project: "false"
+          prepared-conda-environment: occ-dev

@@ -9,10 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Added PEP 561 typed-package metadata and installed-wheel consumer verification.
+* Added a versioned, backend-neutral BRep JSON schema with optional Base64-encoded native OCC payloads and legacy-data loading.
+* Added the OCC codec for COMPAS BRep JSON, including analytic planes, spheres, cylinders, cones, and tori, trimmed rational NURBS faces, cavity solids, and compounds of solids. The standard COMPAS JSON API uses the shared geometry and topology payload for OCC BReps with declared millimetre units.
+* Preserve vertex, edge, and face attributes and GUIDs through shared BRep JSON. Adjacent OCC wrappers share the same attribute dictionary for each native element.
+* Added OCC providers for line, plane, curve, surface, and BRep intersection pluggables.
+* Added STEP document, reader, and writer APIs for exchanging multiple geometries.
+* Added IGES document, reader, and writer APIs for exchanging multiple geometries.
+* Added native Open CASCADE BREP document, reader, and writer APIs.
+* Added construction of embedded BRep loops from curves and a surface.
+
 ### Changed
+
+* Updated the `main` workflows to use the released COMPAS 3 package, locked `uv` environments, and COMPAS Actions v2.
+* Separated native build checks from documentation/example checks so the optional Viewer is installed only in the documentation workflow.
+* Adopted SPDX/PEP 639 license metadata for built distributions.
+* Adopted `to_tessellation` with explicit linear and angular deflection keywords for trimmed BRep tessellation, with degree-to-radian conversion at the OCC boundary.
+* Added optional end caps to BRep extrusions and aligned the default with COMPAS.
+* Redesigned BRep face boundaries with outer-first ordering, automatic hole orientation, atomic validation, and constructor-level `holes` support.
+* Aligned OCC BRep and surface tessellation with fresh, explicit `compas.geometry.Tessellation` output, including edge polylines, surface normals, and texture coordinates, without public caches or legacy aliases.
+* Decoupled `OCCBrep` from the stable `compas.geometry.Brep` wrapper; Brep integration now happens exclusively through plugins and native-payload composition.
+
+* Registered COMPAS plugins through separate Brep, curve, and surface entry-point modules and deferred OCC imports until plugin invocation.
+* Migrated supported NURBS curve factories and operations to the stable `compas.geometry.NurbsCurve` wrapper.
+* Migrated supported NURBS surface and BRep factories and operations to stable COMPAS wrappers.
+* Completed the public type signatures of all supported NURBS curve and surface plugin implementations.
+
+### Fixed
+
+* Normalized shape sequences returned by `pythonocc-core` when reading IGES files.
+* Restored curve-on-surface edge construction for stable COMPAS geometry wrappers.
+* Accepted raw transformation matrices through the NURBS surface plugin, normalized Python and NumPy real scalars at the pythonocc ABI boundary, explicitly rejected shear and non-uniform scaling that `gp_Trsf` cannot represent, and returned the stable `compas.geometry.Brep` wrapper from surface conversion.
 
 ### Removed
 
+* Removed BRep `tessellate` and `polygonize` methods, strategy objects, and the old `brep_tessellate` and `brep_polygonize` hooks in favor of the sole `to_tessellation` conversion and `brep_to_tessellation` hook.
 
 ## [1.5.0] 2025-12-11
 

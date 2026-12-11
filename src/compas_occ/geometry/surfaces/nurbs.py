@@ -1,32 +1,35 @@
 import warnings
+from collections.abc import Iterator
+from collections.abc import Sequence
 from copy import deepcopy
-from typing import Iterable
 from typing import Literal
 from typing import Optional
 from typing import Union
+from typing import cast
+from typing import overload
 
 from OCC.Core.Geom import Geom_BSplineSurface
-from OCC.Core.Geom import Geom_Plane
 from OCC.Core.GeomAbs import GeomAbs_C2
 from OCC.Core.GeomAPI import GeomAPI_PointsToBSplineSurface
 from OCC.Core.GeomFill import GeomFill_BSplineCurves
 from OCC.Core.GeomFill import GeomFill_CoonsStyle
 from OCC.Core.GeomFill import GeomFill_CurvedStyle
+from OCC.Core.GeomFill import GeomFill_FillingStyle
 from OCC.Core.GeomFill import GeomFill_StretchStyle
 
-from compas.geometry import Curve
-from compas.geometry import NurbsSurface
+from compas.data import Data
+from compas.geometry import Frame
 from compas.geometry import Plane
 from compas.geometry import Point
 from compas.geometry import Translation
 from compas.geometry import Vector
 from compas.itertools import flatten
+from compas.typing import PointLike
 from compas_occ.conversions import array1_from_floats1
 from compas_occ.conversions import array1_from_integers1
 from compas_occ.conversions import array2_from_floats2
 from compas_occ.conversions import array2_from_points2
 from compas_occ.conversions import floats2_from_array2
-from compas_occ.conversions import plane_to_occ
 from compas_occ.conversions import point_to_compas
 from compas_occ.conversions import point_to_occ
 from compas_occ.conversions import points2_from_array2
@@ -37,20 +40,26 @@ from .surface import OCCSurface
 
 class ControlPoints:
     def __init__(self, surface: "OCCNurbsSurface") -> None:
-        self.native_surface = surface.native_surface
+        self.surface = surface
+        self.native_surface = surface._bspline_surface
 
     @property
     def points(self) -> list[list[Point]]:
         return points2_from_array2(self.native_surface.Poles())
 
-    def __getitem__(self, index: Union[int, tuple[int, int]]) -> Point:
+    @overload
+    def __getitem__(self, index: int) -> list[Point]: ...
+
+    @overload
+    def __getitem__(self, index: tuple[int, int]) -> Point: ...
+
+    def __getitem__(self, index: Union[int, tuple[int, int]]) -> Union[Point, list[Point]]:
         try:
-            u, v = index  # type: ignore
+            u, v = cast(tuple[int, int], index)
         except TypeError:
-            return self.points[index]  # type: ignore
-        else:
-            pnt = self.native_surface.Pole(u + 1, v + 1)
-            return point_to_compas(pnt)
+            return self.points[cast(int, index)]
+        pnt = self.native_surface.Pole(u + 1, v + 1)
+        return point_to_compas(pnt)
 
     def __setitem__(self, index: tuple[int, int], point: Point) -> None:
         u, v = index
@@ -59,11 +68,11 @@ class ControlPoints:
     def __len__(self) -> int:
         return self.native_surface.NbVPoles()
 
-    def __iter__(self) -> Iterable:
+    def __iter__(self) -> Iterator[list[Point]]:
         return iter(self.points)
 
 
-class OCCNurbsSurface(OCCSurface, NurbsSurface):
+class OCCNurbsSurface(OCCSurface):
     """Class representing a NURBS surface based on the BSplineSurface of the OCC geometry kernel.
 
     Parameters
@@ -142,13 +151,14 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
 
     """
 
-    _native_surface: Geom_BSplineSurface
-    native_surface: Geom_BSplineSurface
+    @property
+    def _bspline_surface(self) -> Geom_BSplineSurface:
+        return cast(Geom_BSplineSurface, self.native_surface)
 
     @property
     def __data__(self) -> dict:
         return {
-            "points": [[point.__data__ for point in row] for row in self.points],  # type: ignore (this seems to be a mypy bug)
+            "points": [[point.__data__ for point in row] for row in self.points],
             "weights": self.weights,
             "knots_u": self.knots_u,
             "knots_v": self.knots_v,
@@ -185,22 +195,34 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
             is_periodic_v,
         )
 
-    def __eq__(self, other: "OCCNurbsSurface") -> bool:
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, OCCNurbsSurface):
+            return False
         for a, b in zip(flatten(self.points), flatten(other.points)):
             if a != b:
                 return False
         for a, b in zip(flatten(self.weights), flatten(other.weights)):
             if a != b:
                 return False
-        for a, b in zip(self.knots_u, self.knots_v):
+        for a, b in zip(self.knots_u, other.knots_u):
             if a != b:
                 return False
-        for a, b in zip(self.mults_u, self.mults_v):
+        for a, b in zip(self.knots_v, other.knots_v):
             if a != b:
                 return False
-        if self.degree_u != self.degree_v:
+        for a, b in zip(self.mults_u, other.mults_u):
+            if a != b:
+                return False
+        for a, b in zip(self.mults_v, other.mults_v):
+            if a != b:
+                return False
+        if self.degree_u != other.degree_u:
             return False
-        if self.is_periodic_u != self.is_periodic_v:
+        if self.degree_v != other.degree_v:
+            return False
+        if self.is_periodic_u != other.is_periodic_u:
+            return False
+        if self.is_periodic_v != other.is_periodic_v:
             return False
         return True
 
@@ -215,46 +237,44 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
         return self._points
 
     @property
-    def weights(self) -> list[list[float]]:
-        weights = self.native_surface.Weights()
-        if not weights:
+    def weights(self) -> Sequence[Sequence[float]]:
+        native_weights = self._bspline_surface.Weights()
+        if not native_weights:
             rows = len(self.points)
             cols = len(self.points[0])
-            weights = [[1.0] * cols for _ in range(rows)]
-        else:
-            weights = floats2_from_array2(weights)
-        return weights  # type: ignore (not sure what this is about)
+            return [[1.0] * cols for _ in range(rows)]
+        return floats2_from_array2(native_weights)
 
     @property
     def degree_u(self) -> int:
-        return self.native_surface.UDegree()
+        return self._bspline_surface.UDegree()
 
     @property
     def degree_v(self) -> int:
-        return self.native_surface.VDegree()
+        return self._bspline_surface.VDegree()
 
     @property
     def knots_u(self) -> list[float]:
-        return list(self.native_surface.UKnots())
+        return list(self._bspline_surface.UKnots())
 
     @property
     def knots_v(self) -> list[float]:
-        return list(self.native_surface.VKnots())
+        return list(self._bspline_surface.VKnots())
 
     @property
     def mults_u(self) -> list[int]:
-        return list(self.native_surface.UMultiplicities())
+        return list(self._bspline_surface.UMultiplicities())
 
     @property
     def mults_v(self) -> list[int]:
-        return list(self.native_surface.VMultiplicities())
+        return list(self._bspline_surface.VMultiplicities())
 
     # ==============================================================================
     # Constructors
     # ==============================================================================
 
     @classmethod
-    def from_extrusion(cls, curve: Curve, vector: Vector) -> "OCCNurbsSurface":
+    def from_extrusion(cls, curve: OCCNurbsCurve, vector: Vector) -> "OCCNurbsSurface":
         """Construct a NURBS surface from an extrusion of a basis curve.
 
         Note that the extrusion surface is constructed by generating an infill
@@ -273,7 +293,7 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
 
         """
         other = curve.transformed(Translation.from_vector(vector))
-        return cls.from_fill(curve, other)  # type: ignore (not sure how to solve this)
+        return cls.from_fill(curve, other)
 
     @classmethod
     def from_fill(
@@ -315,14 +335,14 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
         """
 
         if style == "stretch":
-            occ_style = GeomFill_StretchStyle
+            occ_style = GeomFill_FillingStyle(GeomFill_StretchStyle)
         elif style == "coons":
-            occ_style = GeomFill_CoonsStyle
+            occ_style = GeomFill_FillingStyle(GeomFill_CoonsStyle)
         elif style == "curved":
-            occ_style = GeomFill_CurvedStyle
+            occ_style = GeomFill_FillingStyle(GeomFill_CurvedStyle)
         else:
             warnings.warn('This fill style is not supported: {}. We will use GeomFill_StretchStyle ("stretch") instead.'.format(style))
-            occ_style = GeomFill_StretchStyle
+            occ_style = GeomFill_FillingStyle(GeomFill_StretchStyle)
 
         if curve3 and curve4:
             occ_fill = GeomFill_BSplineCurves(
@@ -330,26 +350,26 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
                 curve2.occ_curve,
                 curve3.occ_curve,
                 curve4.occ_curve,
-                occ_style,  # type: ignore
+                occ_style,
             )
         elif curve3:
             occ_fill = GeomFill_BSplineCurves(
                 curve1.occ_curve,
                 curve2.occ_curve,
                 curve3.occ_curve,
-                occ_style,  # type: ignore
+                occ_style,
             )
         else:
             occ_fill = GeomFill_BSplineCurves(
                 curve1.occ_curve,
                 curve2.occ_curve,
-                occ_style,  # type: ignore
+                occ_style,
             )
         native_surface = occ_fill.Surface()
         return cls.from_native(native_surface)
 
     @classmethod
-    def from_interpolation(cls, points: list[list[Point]], precision: float = 1e-3) -> "OCCNurbsSurface":
+    def from_interpolation(cls, points: Sequence[Sequence[PointLike]], precision: float = 1e-3) -> "OCCNurbsSurface":
         """Construct a NURBS surface by approximating or interpolating a 2D collection of points.
 
         Parameters
@@ -365,7 +385,7 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
 
         """
         native_surface = GeomAPI_PointsToBSplineSurface(
-            array2_from_points2(points),
+            array2_from_points2(cast(list[list[Point]], points)),
             3,
             8,
             GeomAbs_C2,
@@ -374,12 +394,12 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
         return cls(native_surface)
 
     @classmethod
-    def from_native(cls, native_surface: Geom_BSplineSurface) -> "OCCNurbsSurface":
+    def from_native(cls, surface: object) -> "OCCNurbsSurface":
         """Construct a NURBS surface from an existing OCC Surface.
 
         Parameters
         ----------
-        native_surface
+        surface
             An OCC surface.
 
         Returns
@@ -388,17 +408,17 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
             The constructed surface.
 
         """
-        return cls(native_surface)
+        return cls(cast(Geom_BSplineSurface, surface))
 
     @classmethod
     def from_parameters(
         cls,
-        points: list[list[Point]],
-        weights: list[list[float]],
-        knots_u: list[float],
-        knots_v: list[float],
-        mults_u: list[int],
-        mults_v: list[int],
+        points: Sequence[Sequence[PointLike]],
+        weights: Sequence[Sequence[float]],
+        knots_u: Sequence[float],
+        knots_v: Sequence[float],
+        mults_u: Sequence[int],
+        mults_v: Sequence[int],
         degree_u: int,
         degree_v: int,
         is_periodic_u: bool = False,
@@ -420,7 +440,7 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
             The multiplicities of the knots in the U direction.
         mults_v
             The multiplicities of the knots in the V direction.
-        u_dergee
+        degree_u
             Degree in the U direction.
         degree_v
             Degree in the V direction.
@@ -435,12 +455,12 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
 
         """
         native_surface = Geom_BSplineSurface(
-            array2_from_points2(points),
-            array2_from_floats2(weights),
-            array1_from_floats1(knots_u),
-            array1_from_floats1(knots_v),
-            array1_from_integers1(mults_u),
-            array1_from_integers1(mults_v),
+            array2_from_points2(cast(list[list[Point]], points)),
+            array2_from_floats2(cast(list[list[float]], weights)),
+            array1_from_floats1(cast(list[float], knots_u)),
+            array1_from_floats1(cast(list[float], knots_v)),
+            array1_from_integers1(cast(list[int], mults_u)),
+            array1_from_integers1(cast(list[int], mults_v)),
             degree_u,
             degree_v,
             is_periodic_u,
@@ -462,14 +482,21 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
         OCCNurbsSurface
 
         """
-        occ_plane = plane_to_occ(plane)
-        srf = Geom_Plane(occ_plane)
-        return cls.from_native(srf)  # type: ignore
+        frame = Frame.from_plane(plane)
+        origin = frame.point
+        xpoint = origin + frame.xaxis
+        ypoint = origin + frame.yaxis
+        xypoint = xpoint + frame.yaxis
+        return cls.from_points(
+            [[origin, xpoint], [ypoint, xypoint]],
+            degree_u=1,
+            degree_v=1,
+        )
 
     @classmethod
     def from_points(
         cls,
-        points: list[list[Point]],
+        points: Sequence[Sequence[PointLike]],
         degree_u: int = 3,
         degree_v: int = 3,
     ) -> "OCCNurbsSurface":
@@ -531,7 +558,7 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
     # Methods
     # ==============================================================================
 
-    def copy(self) -> "OCCNurbsSurface":
+    def copy(self, cls: type[Data] | None = None, copy_guid: bool = False) -> "OCCNurbsSurface":
         """Make an independent copy of the current surface.
 
         Returns
@@ -539,5 +566,12 @@ class OCCNurbsSurface(OCCSurface, NurbsSurface):
         OCCNurbsSurface
 
         """
-        cls = type(self)
-        return cls.__from_data__(deepcopy(self.__data__))
+        surface_cls = cast(type[OCCNurbsSurface], cls or type(self))
+        if not issubclass(surface_cls, OCCNurbsSurface):
+            return cast(OCCNurbsSurface, super().copy(cls=cls, copy_guid=copy_guid))
+        surface = surface_cls.__from_data__(deepcopy(self.__data__))
+        if self._name is not None:
+            surface._name = self.name
+        if copy_guid:
+            surface._guid = self.guid
+        return surface

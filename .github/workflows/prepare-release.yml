@@ -1,0 +1,30 @@
+name: prepare-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-type:
+        description: Semantic version component
+        required: true
+        type: choice
+        options: [patch, minor, major]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: compas-dev/compas-actions/release-pr@v2
+        with:
+          release-type: ${{ inputs.release-type }}
+          github-token: ${{ github.token }}
