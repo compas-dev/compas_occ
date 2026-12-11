@@ -3,8 +3,15 @@
 `main` is the integration and release branch. Run **prepare-release** from
 `main` and choose the version increment to open a release pull request.
 The workflow updates the package version and changelog.
-Merging the reviewed release pull request triggers the PyPI trusted-publishing
-job, the GitHub release, and versioned documentation on GitHub Pages.
+Merging the reviewed release pull request creates a GitHub release and publishes
+versioned documentation on GitHub Pages. Conda-forge builds COMPAS OCC from the
+GitHub tag archive and supplies the native `pythonocc-core` dependency.
+
+After GitHub creates the tag, update `recipe/meta.yaml` in the
+[conda-forge feedstock](https://github.com/conda-forge/compas_occ-feedstock).
+Set the new version, compute the SHA-256 from the source URL in the recipe,
+and reset the build number to `0`. Merging the feedstock pull request after
+its checks pass triggers publication to conda-forge.
 
 ## Candidate artifacts
 
